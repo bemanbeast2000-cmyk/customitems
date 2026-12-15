@@ -24,6 +24,7 @@ import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.AbstractArrow;
+import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.FishHook;
 import org.bukkit.entity.ItemDisplay;
@@ -98,6 +99,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     public static final String TIMBER_AXE = "timber_axe";
     public static final String GRAPPLE = "grapple_hook";
     public static final String PHOENIX = "phoenix_feather";
+    public static final String WABBAJACK = "wabbajack_bow";
 
     private record ItemDef(Material base, String name, NamedTextColor color, List<String> lore) {
     }
@@ -143,6 +145,8 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
                 "Fishing rod stats.", "Cast it and you get pulled to the hook.");
         def(PHOENIX, Material.FEATHER, "Phoenix Feather", NamedTextColor.RED,
                 "Keep it in your inventory.", "Saves you from one deadly hit.", "Consumed when it saves you.");
+        def(WABBAJACK, Material.BOW, "Wabbajack Bow", NamedTextColor.DARK_PURPLE,
+                "Infinity and Power V.", "Fires 75% faster.", "Every arrow inflicts a random curse.");
         recipe(PIERCING, new String[] {"PDP", "PDP", "S S"},
                 Map.of('P', Material.PRISMARINE_SHARD, 'D', Material.DIAMOND, 'S', Material.STICK));
         recipe(PICKAXE, new String[] {"IDI", "ISD", " S "},
@@ -169,6 +173,9 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
                 Map.of('H', Material.TRIPWIRE_HOOK, 'I', Material.IRON_INGOT, 'T', Material.STRING));
         recipe(PHOENIX, new String[] {"FGF", "GTG", "FGF"},
                 Map.of('F', Material.FEATHER, 'G', Material.GOLD_INGOT, 'T', Material.GHAST_TEAR));
+        recipe(WABBAJACK, new String[] {" DT", "BXT", " DT"},
+                Map.of('D', Material.DIAMOND, 'T', Material.STRING, 'B', Material.BOW,
+                        'X', Material.DRAGON_BREATH));
     }
 
     private NamespacedKey idKey;
@@ -216,8 +223,8 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         }
         Bukkit.getScheduler().runTaskTimer(this, this::tickBackpacks, 1L, 1L);
         for (Player online : Bukkit.getOnlinePlayers()) {
+            placeInSlot(online);
             if (getEquipped(online) != null) {
-                placeInSlot(online);
                 spawnBackpackDisplay(online);
             }
         }
@@ -264,6 +271,10 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         }
         meta.lore(lore);
         meta.setItemModel(new NamespacedKey("thunderdome", id));
+        if (id.equals(WABBAJACK)) {
+            meta.addEnchant(Enchantment.INFINITY, 1, true);
+            meta.addEnchant(Enchantment.POWER, 5, true);
+        }
         meta.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, id);
         item.setItemMeta(meta);
         return item;
@@ -591,6 +602,50 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             return;
         }
         event.getProjectile().getPersistentDataContainer().set(boltKey, PersistentDataType.BYTE, (byte) 1);
+    }
+
+    private static final List<String> CURSES = List.of("slowness", "weakness", "poison", "wither", "blindness",
+            "nausea", "hunger", "mining_fatigue", "levitation", "darkness");
+
+    private PotionEffect randomCurse() {
+        return switch (CURSES.get(random.nextInt(CURSES.size()))) {
+            case "slowness" -> new PotionEffect(PotionEffectType.SLOWNESS, 200, 2);
+            case "weakness" -> new PotionEffect(PotionEffectType.WEAKNESS, 300, 1);
+            case "poison" -> new PotionEffect(PotionEffectType.POISON, 120, 1);
+            case "wither" -> new PotionEffect(PotionEffectType.WITHER, 100, 1);
+            case "blindness" -> new PotionEffect(PotionEffectType.BLINDNESS, 100, 0);
+            case "nausea" -> new PotionEffect(PotionEffectType.NAUSEA, 200, 0);
+            case "hunger" -> new PotionEffect(PotionEffectType.HUNGER, 300, 2);
+            case "mining_fatigue" -> new PotionEffect(PotionEffectType.MINING_FATIGUE, 300, 2);
+            case "levitation" -> new PotionEffect(PotionEffectType.LEVITATION, 80, 0);
+            default -> new PotionEffect(PotionEffectType.DARKNESS, 200, 0);
+        };
+    }
+
+    /** Wabbajack Bow: a short pull gives a full-power shot (75% faster) and the arrow carries a random curse. */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onWabbajackShoot(EntityShootBowEvent event) {
+        if (!(event.getEntity() instanceof Player player) || !isItem(event.getBow(), WABBAJACK)) {
+            return;
+        }
+        double force = event.getForce();
+        double speed = getConfig().getDouble("wabbajack-bow.speed-multiplier", 1.75);
+        double pull = -1.0 + Math.sqrt(1.0 + 3.0 * force);
+        double boosted = Math.min(1.0, pull * speed);
+        double boostedForce = Math.min(1.0, (boosted * boosted + 2.0 * boosted) / 3.0);
+        Entity proj = event.getProjectile();
+        if (force > 0.0001) {
+            proj.setVelocity(proj.getVelocity().multiply(boostedForce / force));
+        }
+        if (proj instanceof AbstractArrow arrow && boostedForce >= 1.0) {
+            arrow.setCritical(true);
+        }
+        if (proj instanceof Arrow arrow) {
+            PotionEffect curse = randomCurse();
+            arrow.addCustomEffect(curse, true);
+            player.sendActionBar(Component.text("Wabbajack: " + curse.getType().getKey().getKey().replace('_', ' '),
+                    NamedTextColor.DARK_PURPLE));
+        }
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -993,11 +1048,36 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
 
     private static final int SLOT = 1;
 
+    private boolean lockOthers() {
+        return getConfig().getBoolean("backpack-slot.lock-others", true);
+    }
+
+    private ItemStack lockPane() {
+        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        ItemMeta meta = pane.getItemMeta();
+        meta.displayName(Component.text("Locked", NamedTextColor.DARK_GRAY).decoration(TextDecoration.ITALIC, false));
+        meta.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, "slot_lock");
+        pane.setItemMeta(meta);
+        return pane;
+    }
+
+    private boolean isLock(ItemStack stack) {
+        return "slot_lock".equals(itemId(stack));
+    }
+
     private void placeInSlot(Player player) {
         ItemStack worn = getEquipped(player);
         Inventory top = player.getOpenInventory().getTopInventory();
-        if (worn != null && top.getType() == InventoryType.CRAFTING) {
+        if (top.getType() != InventoryType.CRAFTING) {
+            return;
+        }
+        if (worn != null) {
             top.setItem(SLOT, worn);
+        }
+        if (lockOthers()) {
+            for (int i = 2; i <= 4; i++) {
+                top.setItem(i, lockPane());
+            }
         }
     }
 
@@ -1005,6 +1085,22 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         Inventory top = player.getOpenInventory().getTopInventory();
         if (top.getType() == InventoryType.CRAFTING) {
             top.setItem(SLOT, null);
+            for (int i = 2; i <= 4; i++) {
+                if (isLock(top.getItem(i))) {
+                    top.setItem(i, null);
+                }
+            }
+        }
+    }
+
+    private void sweepLocks(Player player) {
+        for (int i = 0; i < player.getInventory().getSize(); i++) {
+            if (isLock(player.getInventory().getItem(i))) {
+                player.getInventory().setItem(i, null);
+            }
+        }
+        if (isLock(player.getItemOnCursor())) {
+            player.setItemOnCursor(null);
         }
     }
 
@@ -1027,6 +1123,12 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     public void onSlotClick(InventoryClickEvent event) {
         Inventory top = event.getView().getTopInventory();
         if (top.getType() != InventoryType.CRAFTING || !(event.getWhoClicked() instanceof Player player)) {
+            return;
+        }
+        if (isLock(event.getCurrentItem()) || (event.getClickedInventory() == top
+                && event.getSlot() >= 2 && event.getSlot() <= 4 && lockOthers())) {
+            event.setCancelled(true);
+            Bukkit.getScheduler().runTask(this, () -> sweepLocks(player));
             return;
         }
         if (event.getClickedInventory() == top && event.getSlot() == SLOT) {
@@ -1054,13 +1156,18 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
                 return;
             }
         }
-        Bukkit.getScheduler().runTask(this, () -> syncFromSlot(player));
+        Bukkit.getScheduler().runTask(this, () -> {
+            syncFromSlot(player);
+            sweepLocks(player);
+        });
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onSlotDrag(InventoryDragEvent event) {
         Inventory top = event.getView().getTopInventory();
-        if (top.getType() == InventoryType.CRAFTING && event.getRawSlots().contains(SLOT)) {
+        if (top.getType() == InventoryType.CRAFTING && (event.getRawSlots().contains(SLOT)
+                || event.getRawSlots().contains(2) || event.getRawSlots().contains(3)
+                || event.getRawSlots().contains(4))) {
             event.setCancelled(true);
         }
     }
@@ -1079,6 +1186,12 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
                 // Stop vanilla from handing the backpack back to the inventory.
                 event.getInventory().setItem(SLOT, null);
             }
+            for (int i = 2; i <= 4; i++) {
+                if (isLock(event.getInventory().getItem(i))) {
+                    event.getInventory().setItem(i, null);
+                }
+            }
+            sweepLocks(player);
         }
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (player.isOnline()) {
@@ -1090,7 +1203,8 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     @EventHandler
     public void onCraftPrepare(PrepareItemCraftEvent event) {
         ItemStack[] matrix = event.getInventory().getMatrix();
-        if (matrix.length > 0 && isBackpack(matrix[0]) && event.getInventory().getSize() <= 5) {
+        if (event.getInventory().getSize() <= 5 && matrix.length >= 4
+                && (isBackpack(matrix[0]) || isLock(matrix[1]) || isLock(matrix[2]) || isLock(matrix[3]))) {
             event.getInventory().setResult(null);
         }
     }
@@ -1108,9 +1222,11 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     public void onBackpackJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         Bukkit.getScheduler().runTaskLater(this, () -> {
-            if (player.isOnline() && getEquipped(player) != null) {
+            if (player.isOnline()) {
                 placeInSlot(player);
-                spawnBackpackDisplay(player);
+                if (getEquipped(player) != null) {
+                    spawnBackpackDisplay(player);
+                }
             }
         }, 5L);
     }
