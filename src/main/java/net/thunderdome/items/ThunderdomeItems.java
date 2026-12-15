@@ -4,9 +4,17 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.Tag;
+import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
@@ -15,50 +23,151 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
 import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.AbstractArrow;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.FishHook;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockDropItemEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
+import org.bukkit.event.entity.EntityShootBowEvent;
+import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
-import org.bukkit.event.player.PlayerFishEvent;
-import org.bukkit.entity.Entity;
-import org.bukkit.GameMode;
-import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerFishEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.inventory.EntityEquipment;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
-import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ShapedRecipe;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
 public final class ThunderdomeItems extends JavaPlugin implements Listener, TabExecutor {
 
     public static final String PIERCING = "piercing_sword";
     public static final String PICKAXE = "advanced_pickaxe";
     public static final String ROD = "multi_rod";
+    public static final String THUNDER_AXE = "thunder_axe";
+    public static final String BLOOD_BLADE = "bloodthirst_blade";
+    public static final String FROST_BLADE = "frostbite_blade";
+    public static final String VIPER_FANG = "viper_fang";
+    public static final String THUNDER_BOW = "thunder_bow";
+    public static final String BLINK_STAFF = "blink_staff";
+    public static final String QUAKE_HAMMER = "quake_hammer";
+    public static final String TIMBER_AXE = "timber_axe";
+    public static final String GRAPPLE = "grapple_hook";
+    public static final String PHOENIX = "phoenix_feather";
+
+    private record ItemDef(Material base, String name, NamedTextColor color, List<String> lore) {
+    }
+
+    private record RecipeDef(String[] shape, Map<Character, Material> ingredients) {
+    }
+
+    private static final Map<String, ItemDef> DEFS = new LinkedHashMap<>();
+    private static final Map<String, RecipeDef> RECIPES = new LinkedHashMap<>();
+
+    private static void def(String id, Material base, String name, NamedTextColor color, String... lore) {
+        DEFS.put(id, new ItemDef(base, name, color, List.of(lore)));
+    }
+
+    private static void recipe(String id, String[] shape, Map<Character, Material> ingredients) {
+        RECIPES.put(id, new RecipeDef(shape, ingredients));
+    }
+
+    static {
+        def(PIERCING, Material.IRON_SWORD, "Piercing Sword", NamedTextColor.AQUA,
+                "Iron sword stats.", "Armored targets take exactly 2 hearts.", "Ignores armor and enchants.");
+        def(PICKAXE, Material.DIAMOND_PICKAXE, "Advanced Pickaxe", NamedTextColor.GOLD,
+                "Diamond pickaxe stats.", "Auto-smelts ores.", "Bonus iron, gold and diamonds.");
+        def(ROD, Material.FISHING_ROD, "Multi Rod", NamedTextColor.GREEN,
+                "Fishing rod stats.", "Catches 5 fish at once.");
+        def(THUNDER_AXE, Material.DIAMOND_AXE, "Thunder Axe", NamedTextColor.YELLOW,
+                "Diamond axe stats.", "30% chance to call down lightning.");
+        def(BLOOD_BLADE, Material.GOLDEN_SWORD, "Bloodthirst Blade", NamedTextColor.DARK_RED,
+                "Golden sword stats.", "Heals you on every hit.");
+        def(FROST_BLADE, Material.DIAMOND_SWORD, "Frostbite Blade", NamedTextColor.AQUA,
+                "Diamond sword stats.", "Slows and freezes your target.");
+        def(VIPER_FANG, Material.STONE_SWORD, "Viper Fang", NamedTextColor.GREEN,
+                "Stone sword stats.", "Poisons your target.");
+        def(THUNDER_BOW, Material.BOW, "Thunder Bow", NamedTextColor.BLUE,
+                "Bow stats.", "Arrows call down lightning where they land.");
+        def(BLINK_STAFF, Material.BLAZE_ROD, "Blink Staff", NamedTextColor.LIGHT_PURPLE,
+                "Right click to teleport forward.", "Short cooldown.");
+        def(QUAKE_HAMMER, Material.IRON_AXE, "Quake Hammer", NamedTextColor.GOLD,
+                "Iron axe stats.", "Right click to slam the ground.", "Launches and hurts nearby enemies.");
+        def(TIMBER_AXE, Material.DIAMOND_AXE, "Timber Axe", NamedTextColor.DARK_GREEN,
+                "Diamond axe stats.", "Chops down a whole tree at once.");
+        def(GRAPPLE, Material.FISHING_ROD, "Grappling Hook", NamedTextColor.WHITE,
+                "Fishing rod stats.", "Cast it and you get pulled to the hook.");
+        def(PHOENIX, Material.FEATHER, "Phoenix Feather", NamedTextColor.RED,
+                "Keep it in your inventory.", "Saves you from one deadly hit.", "Consumed when it saves you.");
+
+        recipe(PIERCING, new String[] {"PDP", "PDP", "S S"},
+                Map.of('P', Material.PRISMARINE_SHARD, 'D', Material.DIAMOND, 'S', Material.STICK));
+        recipe(PICKAXE, new String[] {"IDI", "ISD", " S "},
+                Map.of('I', Material.IRON_INGOT, 'D', Material.DIAMOND, 'S', Material.STICK));
+        recipe(ROD, new String[] {"  D", " DT", "S T"},
+                Map.of('D', Material.DIAMOND, 'T', Material.STRING, 'S', Material.STICK));
+        recipe(THUNDER_AXE, new String[] {"DD ", "DL ", " S "},
+                Map.of('D', Material.DIAMOND, 'L', Material.LIGHTNING_ROD, 'S', Material.STICK));
+        recipe(BLOOD_BLADE, new String[] {" D ", "RDR", " S "},
+                Map.of('D', Material.DIAMOND, 'R', Material.REDSTONE_BLOCK, 'S', Material.STICK));
+        recipe(FROST_BLADE, new String[] {" B ", " D ", " S "},
+                Map.of('B', Material.BLUE_ICE, 'D', Material.DIAMOND, 'S', Material.STICK));
+        recipe(VIPER_FANG, new String[] {" E ", " D ", " S "},
+                Map.of('E', Material.SPIDER_EYE, 'D', Material.DIAMOND, 'S', Material.STICK));
+        recipe(THUNDER_BOW, new String[] {" DT", "L T", " DT"},
+                Map.of('D', Material.DIAMOND, 'T', Material.STRING, 'L', Material.LIGHTNING_ROD));
+        recipe(BLINK_STAFF, new String[] {" ED", " SE", "S  "},
+                Map.of('E', Material.ENDER_PEARL, 'D', Material.DIAMOND, 'S', Material.STICK));
+        recipe(QUAKE_HAMMER, new String[] {"BDB", "BDB", " S "},
+                Map.of('B', Material.IRON_BLOCK, 'D', Material.DIAMOND, 'S', Material.STICK));
+        recipe(TIMBER_AXE, new String[] {"DE ", "DS ", " S "},
+                Map.of('D', Material.DIAMOND, 'E', Material.EMERALD, 'S', Material.STICK));
+        recipe(GRAPPLE, new String[] {"  H", " IT", "I T"},
+                Map.of('H', Material.TRIPWIRE_HOOK, 'I', Material.IRON_INGOT, 'T', Material.STRING));
+        recipe(PHOENIX, new String[] {"FGF", "GTG", "FGF"},
+                Map.of('F', Material.FEATHER, 'G', Material.GOLD_INGOT, 'T', Material.GHAST_TEAR));
+    }
 
     private NamespacedKey idKey;
+    private NamespacedKey boltKey;
     private final List<NamespacedKey> recipeKeys = new ArrayList<>();
     private final Map<Material, Material> smelt = new EnumMap<>(Material.class);
+    private final Map<String, Long> cooldowns = new HashMap<>();
     private final Random random = new Random();
     private boolean applyingPiercing = false;
+    private boolean inAbility = false;
 
     @Override
     public void onEnable() {
@@ -66,6 +175,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         getConfig().options().copyDefaults(true);
         saveConfig();
         idKey = new NamespacedKey(this, "item_id");
+        boltKey = new NamespacedKey(this, "thunder_arrow");
 
         smelt.put(Material.RAW_IRON, Material.IRON_INGOT);
         smelt.put(Material.RAW_GOLD, Material.GOLD_INGOT);
@@ -85,7 +195,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             recipesCmd.setExecutor(this);
             recipesCmd.setTabCompleter(this);
         }
-        getLogger().info("ThunderdomeItems enabled.");
+        getLogger().info("ThunderdomeItems enabled with " + DEFS.size() + " custom items.");
     }
 
     @Override
@@ -105,49 +215,48 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     }
 
     public ItemStack createItem(String id) {
-        ItemStack item;
-        ItemMeta meta;
-        if (PIERCING.equals(id)) {
-            item = new ItemStack(Material.IRON_SWORD);
-            meta = item.getItemMeta();
-            meta.displayName(Component.text("Piercing Sword", NamedTextColor.AQUA, TextDecoration.BOLD)
-                    .decoration(TextDecoration.ITALIC, false));
-            meta.lore(List.of(
-                    line("Iron sword stats.", NamedTextColor.GRAY),
-                    line("Armored targets take exactly 2 hearts.", NamedTextColor.AQUA),
-                    line("Ignores armor and enchants.", NamedTextColor.AQUA)));
-        } else if (PICKAXE.equals(id)) {
-            item = new ItemStack(Material.DIAMOND_PICKAXE);
-            meta = item.getItemMeta();
-            meta.displayName(Component.text("Advanced Pickaxe", NamedTextColor.GOLD, TextDecoration.BOLD)
-                    .decoration(TextDecoration.ITALIC, false));
-            meta.lore(List.of(
-                    line("Diamond pickaxe stats.", NamedTextColor.GRAY),
-                    line("Auto-smelts ores.", NamedTextColor.GOLD),
-                    line("Bonus iron, gold and diamonds.", NamedTextColor.YELLOW)));
-        } else if (ROD.equals(id)) {
-            item = new ItemStack(Material.FISHING_ROD);
-            meta = item.getItemMeta();
-            meta.displayName(Component.text("Multi Rod", NamedTextColor.GREEN, TextDecoration.BOLD)
-                    .decoration(TextDecoration.ITALIC, false));
-            meta.lore(List.of(
-                    line("Fishing rod stats.", NamedTextColor.GRAY),
-                    line("Catches 5 fish at once.", NamedTextColor.GREEN)));
-        } else {
+        ItemDef def = DEFS.get(id);
+        if (def == null) {
             return null;
         }
+        ItemStack item = new ItemStack(def.base());
+        ItemMeta meta = item.getItemMeta();
+        meta.displayName(Component.text(def.name(), def.color(), TextDecoration.BOLD)
+                .decoration(TextDecoration.ITALIC, false));
+        List<Component> lore = new ArrayList<>();
+        for (int i = 0; i < def.lore().size(); i++) {
+            lore.add(line(def.lore().get(i), i == 0 ? NamedTextColor.GRAY : def.color()));
+        }
+        meta.lore(lore);
         meta.setItemModel(new NamespacedKey("thunderdome", id));
         meta.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, id);
         item.setItemMeta(meta);
         return item;
     }
 
-    public boolean isItem(ItemStack stack, String id) {
+    /** Returns the custom item id of this stack, or null if it is not one of ours. */
+    public String itemId(ItemStack stack) {
         if (stack == null || stack.getType().isAir() || !stack.hasItemMeta()) {
-            return false;
+            return null;
         }
-        String value = stack.getItemMeta().getPersistentDataContainer().get(idKey, PersistentDataType.STRING);
-        return id.equals(value);
+        return stack.getItemMeta().getPersistentDataContainer().get(idKey, PersistentDataType.STRING);
+    }
+
+    public boolean isItem(ItemStack stack, String id) {
+        return id.equals(itemId(stack));
+    }
+
+    private boolean onCooldown(Player player, String key, long millis) {
+        String k = player.getUniqueId() + key;
+        long now = System.currentTimeMillis();
+        Long until = cooldowns.get(k);
+        if (until != null && until > now) {
+            long left = (until - now + 999) / 1000;
+            player.sendActionBar(Component.text("Cooldown: " + left + "s", NamedTextColor.RED));
+            return true;
+        }
+        cooldowns.put(k, now + millis);
+        return false;
     }
 
     // ------------------------------------------------------------------
@@ -155,35 +264,19 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     // ------------------------------------------------------------------
 
     private void registerRecipes() {
-        NamespacedKey swordKey = new NamespacedKey(this, PIERCING);
-        Bukkit.removeRecipe(swordKey);
-        ShapedRecipe sword = new ShapedRecipe(swordKey, createItem(PIERCING));
-        sword.shape("PDP", "PDP", "S S");
-        sword.setIngredient('P', Material.PRISMARINE_SHARD);
-        sword.setIngredient('D', Material.DIAMOND);
-        sword.setIngredient('S', Material.STICK);
-        Bukkit.addRecipe(sword);
-        recipeKeys.add(swordKey);
-
-        NamespacedKey pickKey = new NamespacedKey(this, PICKAXE);
-        Bukkit.removeRecipe(pickKey);
-        ShapedRecipe pick = new ShapedRecipe(pickKey, createItem(PICKAXE));
-        pick.shape("IDI", "ISD", " S ");
-        pick.setIngredient('I', Material.IRON_INGOT);
-        pick.setIngredient('D', Material.DIAMOND);
-        pick.setIngredient('S', Material.STICK);
-        Bukkit.addRecipe(pick);
-        recipeKeys.add(pickKey);
-
-        NamespacedKey rodKey = new NamespacedKey(this, ROD);
-        Bukkit.removeRecipe(rodKey);
-        ShapedRecipe rod = new ShapedRecipe(rodKey, createItem(ROD));
-        rod.shape("  D", " DT", "S T");
-        rod.setIngredient('D', Material.DIAMOND);
-        rod.setIngredient('T', Material.STRING);
-        rod.setIngredient('S', Material.STICK);
-        Bukkit.addRecipe(rod);
-        recipeKeys.add(rodKey);
+        for (Map.Entry<String, RecipeDef> entry : RECIPES.entrySet()) {
+            String id = entry.getKey();
+            RecipeDef rd = entry.getValue();
+            NamespacedKey key = new NamespacedKey(this, id);
+            Bukkit.removeRecipe(key);
+            ShapedRecipe recipe = new ShapedRecipe(key, createItem(id));
+            recipe.shape(rd.shape());
+            for (Map.Entry<Character, Material> ing : rd.ingredients().entrySet()) {
+                recipe.setIngredient(ing.getKey(), ing.getValue());
+            }
+            Bukkit.addRecipe(recipe);
+            recipeKeys.add(key);
+        }
     }
 
     @EventHandler
@@ -192,7 +285,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     }
 
     // ------------------------------------------------------------------
-    // Piercing Sword: melee damage ignores armor
+    // Piercing Sword: fixed damage to armored targets
     // ------------------------------------------------------------------
 
     private boolean hasArmor(LivingEntity target) {
@@ -210,7 +303,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPiercingHit(EntityDamageByEntityEvent event) {
-        if (applyingPiercing) {
+        if (applyingPiercing || inAbility) {
             return;
         }
         if (!(event.getDamager() instanceof Player player)) {
@@ -305,6 +398,380 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     }
 
     // ------------------------------------------------------------------
+    // Melee abilities: Thunder Axe, Bloodthirst, Frostbite, Viper Fang
+    // ------------------------------------------------------------------
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onMeleeAbility(EntityDamageByEntityEvent event) {
+        if (applyingPiercing || inAbility) {
+            return;
+        }
+        if (event.getCause() != DamageCause.ENTITY_ATTACK) {
+            return;
+        }
+        if (!(event.getDamager() instanceof Player player)) {
+            return;
+        }
+        if (!(event.getEntity() instanceof LivingEntity target)) {
+            return;
+        }
+        String id = itemId(player.getInventory().getItemInMainHand());
+        if (id == null) {
+            return;
+        }
+        World world = target.getWorld();
+        Location loc = target.getLocation();
+        switch (id) {
+            case THUNDER_AXE -> {
+                if (random.nextDouble() < getConfig().getDouble("thunder-axe.chance", 0.30)) {
+                    world.strikeLightningEffect(loc);
+                    target.setNoDamageTicks(0);
+                    inAbility = true;
+                    try {
+                        target.damage(getConfig().getDouble("thunder-axe.damage", 6.0), player);
+                    } finally {
+                        inAbility = false;
+                    }
+                    target.setFireTicks(60);
+                }
+            }
+            case BLOOD_BLADE -> {
+                double heal = Math.min(getConfig().getDouble("bloodthirst-blade.max-heal", 4.0),
+                        event.getFinalDamage() * getConfig().getDouble("bloodthirst-blade.lifesteal", 0.35));
+                AttributeInstance max = player.getAttribute(Attribute.MAX_HEALTH);
+                double cap = max != null ? max.getValue() : 20.0;
+                if (heal > 0) {
+                    player.setHealth(Math.min(cap, player.getHealth() + heal));
+                    world.spawnParticle(Particle.HEART, player.getLocation().add(0, 1.8, 0), 3, 0.3, 0.2, 0.3, 0);
+                }
+            }
+            case FROST_BLADE -> {
+                target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS,
+                        getConfig().getInt("frostbite-blade.slow-ticks", 60), 1));
+                target.setFreezeTicks(Math.max(target.getFreezeTicks(), 140));
+                world.spawnParticle(Particle.SNOWFLAKE, loc.add(0, 1, 0), 20, 0.3, 0.5, 0.3, 0.02);
+            }
+            case VIPER_FANG -> {
+                target.addPotionEffect(new PotionEffect(PotionEffectType.POISON,
+                        getConfig().getInt("viper-fang.poison-ticks", 100), 1));
+            }
+            default -> {
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Right-click abilities: Blink Staff, Quake Hammer
+    // ------------------------------------------------------------------
+
+    @EventHandler
+    public void onInteract(PlayerInteractEvent event) {
+        if (event.getHand() != EquipmentSlot.HAND || !event.getAction().isRightClick()) {
+            return;
+        }
+        Player player = event.getPlayer();
+        String id = itemId(player.getInventory().getItemInMainHand());
+        if (id == null) {
+            return;
+        }
+        if (id.equals(BLINK_STAFF)) {
+            event.setCancelled(true);
+            blink(player);
+        } else if (id.equals(QUAKE_HAMMER)) {
+            event.setCancelled(true);
+            quake(player);
+        }
+    }
+
+    private void blink(Player player) {
+        if (onCooldown(player, BLINK_STAFF, getConfig().getLong("blink-staff.cooldown-ms", 2000L))) {
+            return;
+        }
+        double range = getConfig().getDouble("blink-staff.range", 10.0);
+        Location eye = player.getEyeLocation();
+        Vector dir = eye.getDirection().normalize();
+        Location best = null;
+        for (double d = 1.0; d <= range; d += 0.5) {
+            Location p = eye.clone().add(dir.clone().multiply(d));
+            if (!p.getBlock().isPassable() || !p.clone().subtract(0, 1, 0).getBlock().isPassable()) {
+                break;
+            }
+            best = new Location(p.getWorld(), p.getX(), p.getY() - 1.0, p.getZ(), eye.getYaw(), eye.getPitch());
+        }
+        if (best == null) {
+            player.sendActionBar(Component.text("No room to blink.", NamedTextColor.RED));
+            return;
+        }
+        World world = player.getWorld();
+        world.spawnParticle(Particle.PORTAL, player.getLocation().add(0, 1, 0), 40, 0.3, 0.6, 0.3, 0.5);
+        world.playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
+        player.teleport(best);
+        player.setFallDistance(0);
+        world.spawnParticle(Particle.PORTAL, best.clone().add(0, 1, 0), 40, 0.3, 0.6, 0.3, 0.5);
+        world.playSound(best, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.2f);
+    }
+
+    private void quake(Player player) {
+        if (onCooldown(player, QUAKE_HAMMER, getConfig().getLong("quake-hammer.cooldown-ms", 8000L))) {
+            return;
+        }
+        double radius = getConfig().getDouble("quake-hammer.radius", 5.0);
+        double damage = getConfig().getDouble("quake-hammer.damage", 6.0);
+        Location center = player.getLocation();
+        World world = player.getWorld();
+        for (Entity e : player.getNearbyEntities(radius, radius, radius)) {
+            if (!(e instanceof LivingEntity victim) || e == player) {
+                continue;
+            }
+            Vector push = victim.getLocation().toVector().subtract(center.toVector());
+            push.setY(0);
+            if (push.lengthSquared() > 0.0001) {
+                push.normalize().multiply(1.2);
+            }
+            push.setY(0.8);
+            victim.setVelocity(push);
+            victim.setNoDamageTicks(0);
+            inAbility = true;
+            try {
+                victim.damage(damage, player);
+            } finally {
+                inAbility = false;
+            }
+        }
+        world.spawnParticle(Particle.CLOUD, center.clone().add(0, 0.2, 0), 60, radius / 3, 0.1, radius / 3, 0.05);
+        world.spawnParticle(Particle.CRIT, center.clone().add(0, 0.5, 0), 40, radius / 3, 0.3, radius / 3, 0.2);
+        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 0.8f);
+    }
+
+    // ------------------------------------------------------------------
+    // Thunder Bow: arrows call down lightning
+    // ------------------------------------------------------------------
+
+    @EventHandler(ignoreCancelled = true)
+    public void onShoot(EntityShootBowEvent event) {
+        if (!(event.getEntity() instanceof Player)) {
+            return;
+        }
+        if (!isItem(event.getBow(), THUNDER_BOW)) {
+            return;
+        }
+        event.getProjectile().getPersistentDataContainer().set(boltKey, PersistentDataType.BYTE, (byte) 1);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onArrowHit(ProjectileHitEvent event) {
+        if (!(event.getEntity() instanceof AbstractArrow arrow)) {
+            return;
+        }
+        if (!arrow.getPersistentDataContainer().has(boltKey, PersistentDataType.BYTE)) {
+            return;
+        }
+        Location loc = event.getHitEntity() != null ? event.getHitEntity().getLocation() : arrow.getLocation();
+        arrow.getPersistentDataContainer().remove(boltKey);
+        arrow.remove();
+        loc.getWorld().strikeLightning(loc);
+    }
+
+    // ------------------------------------------------------------------
+    // Timber Axe: chops the whole tree
+    // ------------------------------------------------------------------
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onTimber(BlockBreakEvent event) {
+        if (inAbility) {
+            return;
+        }
+        Player player = event.getPlayer();
+        ItemStack tool = player.getInventory().getItemInMainHand();
+        if (!isItem(tool, TIMBER_AXE) || player.getGameMode() == GameMode.CREATIVE) {
+            return;
+        }
+        Block origin = event.getBlock();
+        if (!Tag.LOGS.isTagged(origin.getType()) || player.isSneaking()) {
+            return;
+        }
+        int limit = getConfig().getInt("timber-axe.max-logs", 64);
+        Set<Block> seen = new HashSet<>();
+        Deque<Block> queue = new ArrayDeque<>();
+        List<Block> logs = new ArrayList<>();
+        seen.add(origin);
+        queue.add(origin);
+        while (!queue.isEmpty() && logs.size() < limit) {
+            Block current = queue.poll();
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        if (dx == 0 && dy == 0 && dz == 0) {
+                            continue;
+                        }
+                        Block next = current.getRelative(dx, dy, dz);
+                        if (seen.contains(next) || !Tag.LOGS.isTagged(next.getType())) {
+                            continue;
+                        }
+                        seen.add(next);
+                        queue.add(next);
+                        logs.add(next);
+                        if (logs.size() >= limit) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        int broken = 0;
+        inAbility = true;
+        try {
+            for (Block log : logs) {
+                BlockBreakEvent test = new BlockBreakEvent(log, player);
+                Bukkit.getPluginManager().callEvent(test);
+                if (test.isCancelled()) {
+                    continue;
+                }
+                log.breakNaturally(tool);
+                broken++;
+            }
+        } finally {
+            inAbility = false;
+        }
+        for (int i = 0; i < broken / 2; i++) {
+            ItemStack hand = player.getInventory().getItemInMainHand();
+            if (!isItem(hand, TIMBER_AXE)) {
+                break;
+            }
+            damageMainHand(player, hand);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Grappling Hook and Multi Rod (fishing)
+    // ------------------------------------------------------------------
+
+    private ItemStack heldWithId(Player player, String id) {
+        ItemStack main = player.getInventory().getItemInMainHand();
+        if (isItem(main, id)) {
+            return main;
+        }
+        ItemStack off = player.getInventory().getItemInOffHand();
+        if (isItem(off, id)) {
+            return off;
+        }
+        return null;
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onFish(PlayerFishEvent event) {
+        Player player = event.getPlayer();
+        PlayerFishEvent.State state = event.getState();
+
+        if (state == PlayerFishEvent.State.IN_GROUND) {
+            if (heldWithId(player, GRAPPLE) == null) {
+                return;
+            }
+            if (onCooldown(player, GRAPPLE, getConfig().getLong("grappling-hook.cooldown-ms", 1500L))) {
+                return;
+            }
+            FishHook hook = event.getHook();
+            Vector pull = hook.getLocation().toVector().subtract(player.getLocation().toVector());
+            double length = pull.length();
+            if (length < 2.0) {
+                return;
+            }
+            double speed = Math.min(getConfig().getDouble("grappling-hook.max-speed", 2.8), 0.8 + length * 0.1);
+            pull.normalize().multiply(speed);
+            pull.setY(pull.getY() + 0.3);
+            player.setVelocity(pull);
+            player.setFallDistance(0);
+            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.6f, 1.6f);
+            return;
+        }
+
+        if (state != PlayerFishEvent.State.CAUGHT_FISH) {
+            return;
+        }
+        if (heldWithId(player, ROD) == null) {
+            return;
+        }
+        Entity caught = event.getCaught();
+        if (!(caught instanceof Item caughtItem)) {
+            return;
+        }
+        Material type = caughtItem.getItemStack().getType();
+        if (type != Material.COD && type != Material.SALMON
+                && type != Material.PUFFERFISH && type != Material.TROPICAL_FISH) {
+            return; // treasure and junk stay single
+        }
+        int total = Math.max(1, getConfig().getInt("multi-rod.fish-per-catch", 5));
+        Location from = caughtItem.getLocation();
+        for (int i = 1; i < total; i++) {
+            Item extra = from.getWorld().dropItem(from, new ItemStack(randomFish()));
+            extra.setVelocity(caughtItem.getVelocity());
+        }
+    }
+
+    private Material randomFish() {
+        int roll = random.nextInt(100);
+        if (roll < 60) {
+            return Material.COD;
+        } else if (roll < 85) {
+            return Material.SALMON;
+        } else if (roll < 98) {
+            return Material.PUFFERFISH;
+        }
+        return Material.TROPICAL_FISH;
+    }
+
+    // ------------------------------------------------------------------
+    // Phoenix Feather: saves you from a deadly hit
+    // ------------------------------------------------------------------
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onDeadlyHit(EntityDamageEvent event) {
+        if (!(event.getEntity() instanceof Player player)) {
+            return;
+        }
+        if (event.getFinalDamage() < player.getHealth()) {
+            return;
+        }
+        Inventory inv = player.getInventory();
+        int slot = -1;
+        for (int i = 0; i < inv.getSize(); i++) {
+            if (isItem(inv.getItem(i), PHOENIX)) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0) {
+            return;
+        }
+        ItemStack feather = inv.getItem(slot);
+        if (feather.getAmount() > 1) {
+            feather.setAmount(feather.getAmount() - 1);
+        } else {
+            inv.setItem(slot, null);
+        }
+        event.setCancelled(true);
+
+        AttributeInstance max = player.getAttribute(Attribute.MAX_HEALTH);
+        double cap = max != null ? max.getValue() : 20.0;
+        player.setHealth(Math.max(2.0, cap * 0.6));
+        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 200, 1));
+        player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 200, 1));
+        player.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 200, 0));
+        player.setFireTicks(0);
+        World world = player.getWorld();
+        Location loc = player.getLocation().add(0, 1, 0);
+        world.spawnParticle(Particle.TOTEM_OF_UNDYING, loc, 80, 0.5, 0.8, 0.5, 0.4);
+        world.spawnParticle(Particle.FLAME, loc, 60, 0.6, 0.8, 0.6, 0.1);
+        world.playSound(loc, Sound.ITEM_TOTEM_USE, 1.0f, 1.0f);
+        for (Entity e : player.getNearbyEntities(4, 4, 4)) {
+            if (e instanceof LivingEntity near && e != player) {
+                near.setFireTicks(100);
+            }
+        }
+        player.sendMessage(Component.text("Your Phoenix Feather saved you!", NamedTextColor.RED));
+    }
+
+    // ------------------------------------------------------------------
     // Advanced Pickaxe: auto-smelt + bonus drops
     // ------------------------------------------------------------------
 
@@ -375,53 +842,6 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         return min + random.nextInt(max - min + 1);
     }
 
-
-    // ------------------------------------------------------------------
-    // Multi Rod: a fish catch gives several fish
-    // ------------------------------------------------------------------
-
-    private Material randomFish() {
-        int roll = random.nextInt(100);
-        if (roll < 60) {
-            return Material.COD;
-        } else if (roll < 85) {
-            return Material.SALMON;
-        } else if (roll < 98) {
-            return Material.PUFFERFISH;
-        }
-        return Material.TROPICAL_FISH;
-    }
-
-    @EventHandler(ignoreCancelled = true)
-    public void onFish(PlayerFishEvent event) {
-        if (event.getState() != PlayerFishEvent.State.CAUGHT_FISH) {
-            return;
-        }
-        Player player = event.getPlayer();
-        ItemStack rod = player.getInventory().getItemInMainHand();
-        if (!isItem(rod, ROD)) {
-            rod = player.getInventory().getItemInOffHand();
-            if (!isItem(rod, ROD)) {
-                return;
-            }
-        }
-        Entity caught = event.getCaught();
-        if (!(caught instanceof Item caughtItem)) {
-            return;
-        }
-        Material type = caughtItem.getItemStack().getType();
-        if (type != Material.COD && type != Material.SALMON
-                && type != Material.PUFFERFISH && type != Material.TROPICAL_FISH) {
-            return; // treasure and junk stay single
-        }
-        int total = Math.max(1, getConfig().getInt("multi-rod.fish-per-catch", 5));
-        Location from = caughtItem.getLocation();
-        for (int i = 1; i < total; i++) {
-            Item extra = from.getWorld().dropItem(from, new ItemStack(randomFish()));
-            extra.setVelocity(caughtItem.getVelocity());
-        }
-    }
-
     // ------------------------------------------------------------------
     // /customrecipes : read-only recipe viewer
     // ------------------------------------------------------------------
@@ -441,55 +861,51 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         return pane;
     }
 
+    private ItemStack backButton() {
+        ItemStack arrow = new ItemStack(Material.ARROW);
+        ItemMeta meta = arrow.getItemMeta();
+        meta.displayName(Component.text("Back to all recipes", NamedTextColor.YELLOW)
+                .decoration(TextDecoration.ITALIC, false));
+        arrow.setItemMeta(meta);
+        return arrow;
+    }
+
     private void openRecipe(Player player, String id) {
-        String[] shape;
-        Map<Character, Material> map = new java.util.HashMap<>();
-        String title;
-        if (PIERCING.equals(id)) {
-            shape = new String[] {"PDP", "PDP", "S S"};
-            map.put('P', Material.PRISMARINE_SHARD);
-            map.put('D', Material.DIAMOND);
-            map.put('S', Material.STICK);
-            title = "Recipe: Piercing Sword";
-        } else if (PICKAXE.equals(id)) {
-            shape = new String[] {"IDI", "ISD", " S "};
-            map.put('I', Material.IRON_INGOT);
-            map.put('D', Material.DIAMOND);
-            map.put('S', Material.STICK);
-            title = "Recipe: Advanced Pickaxe";
-        } else if (ROD.equals(id)) {
-            shape = new String[] {"  D", " DT", "S T"};
-            map.put('D', Material.DIAMOND);
-            map.put('T', Material.STRING);
-            map.put('S', Material.STICK);
-            title = "Recipe: Multi Rod";
-        } else {
+        RecipeDef rd = RECIPES.get(id);
+        ItemDef def = DEFS.get(id);
+        if (rd == null || def == null) {
             return;
         }
-        Inventory inv = Bukkit.createInventory(new RecipeHolder(), 45, Component.text(title));
+        Inventory inv = Bukkit.createInventory(new RecipeHolder(), 45, Component.text("Recipe: " + def.name()));
         for (int i = 0; i < 45; i++) {
             inv.setItem(i, filler());
         }
         int[] gridStart = {11, 20, 29};
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 3; col++) {
-                char c = shape[row].charAt(col);
-                Material m = map.get(c);
+                char c = rd.shape()[row].charAt(col);
+                Material m = rd.ingredients().get(c);
                 inv.setItem(gridStart[row] + col, m == null ? null : new ItemStack(m));
             }
         }
         inv.setItem(24, createItem(id));
+        inv.setItem(40, backButton());
         player.openInventory(inv);
     }
 
     private void openRecipeMenu(Player player) {
-        Inventory inv = Bukkit.createInventory(new RecipeHolder(), 27, Component.text("Custom Item Recipes"));
-        for (int i = 0; i < 27; i++) {
+        Inventory inv = Bukkit.createInventory(new RecipeHolder(), 36, Component.text("Custom Item Recipes"));
+        for (int i = 0; i < 36; i++) {
             inv.setItem(i, filler());
         }
-        inv.setItem(10, createItem(PIERCING));
-        inv.setItem(13, createItem(PICKAXE));
-        inv.setItem(16, createItem(ROD));
+        int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25};
+        int n = 0;
+        for (String id : DEFS.keySet()) {
+            if (n >= slots.length) {
+                break;
+            }
+            inv.setItem(slots[n++], createItem(id));
+        }
         player.openInventory(inv);
     }
 
@@ -506,12 +922,13 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             return;
         }
         ItemStack clicked = event.getCurrentItem();
-        if (isItem(clicked, PIERCING)) {
-            Bukkit.getScheduler().runTask(this, () -> openRecipe(player, PIERCING));
-        } else if (isItem(clicked, PICKAXE)) {
-            Bukkit.getScheduler().runTask(this, () -> openRecipe(player, PICKAXE));
-        } else if (isItem(clicked, ROD)) {
-            Bukkit.getScheduler().runTask(this, () -> openRecipe(player, ROD));
+        if (clicked != null && clicked.getType() == Material.ARROW) {
+            Bukkit.getScheduler().runTask(this, () -> openRecipeMenu(player));
+            return;
+        }
+        String id = itemId(clicked);
+        if (id != null && DEFS.containsKey(id)) {
+            Bukkit.getScheduler().runTask(this, () -> openRecipe(player, id));
         }
     }
 
@@ -535,7 +952,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             }
             if (args.length >= 1) {
                 String id = args[0].toLowerCase(Locale.ROOT);
-                if (id.equals(PIERCING) || id.equals(PICKAXE) || id.equals(ROD)) {
+                if (DEFS.containsKey(id)) {
                     openRecipe(player, id);
                     return true;
                 }
@@ -549,8 +966,8 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             return true;
         }
         if (args.length < 3 || !args[0].equalsIgnoreCase("give")) {
-            sender.sendMessage(Component.text("Usage: /tditems give <player> <piercing_sword|advanced_pickaxe|multi_rod> [amount]",
-                    NamedTextColor.RED));
+            sender.sendMessage(Component.text("Usage: /tditems give <player> <item> [amount]", NamedTextColor.RED));
+            sender.sendMessage(Component.text("Items: " + String.join(", ", DEFS.keySet()), NamedTextColor.GRAY));
             return true;
         }
         Player target = Bukkit.getPlayerExact(args[1]);
@@ -559,8 +976,9 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             return true;
         }
         String id = args[2].toLowerCase(Locale.ROOT);
-        if (!id.equals(PIERCING) && !id.equals(PICKAXE) && !id.equals(ROD)) {
-            sender.sendMessage(Component.text("Unknown item. Use piercing_sword, advanced_pickaxe or multi_rod.", NamedTextColor.RED));
+        if (!DEFS.containsKey(id)) {
+            sender.sendMessage(Component.text("Unknown item. Use: " + String.join(", ", DEFS.keySet()),
+                    NamedTextColor.RED));
             return true;
         }
         int amount = 1;
@@ -588,7 +1006,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         List<String> out = new ArrayList<>();
         if (command.getName().equalsIgnoreCase("customrecipes")) {
             if (args.length == 1) {
-                for (String s : List.of(PIERCING, PICKAXE, ROD)) {
+                for (String s : DEFS.keySet()) {
                     if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) {
                         out.add(s);
                     }
@@ -609,7 +1027,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
                 }
             }
         } else if (args.length == 3 && args[0].equalsIgnoreCase("give")) {
-            for (String s : List.of(PIERCING, PICKAXE, ROD)) {
+            for (String s : DEFS.keySet()) {
                 if (s.startsWith(args[2].toLowerCase(Locale.ROOT))) {
                     out.add(s);
                 }
