@@ -113,12 +113,12 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
                 "Fishing rod stats.", "Catches 5 fish at once.");
         def(THUNDER_AXE, Material.DIAMOND_AXE, "Thunder Axe", NamedTextColor.YELLOW,
                 "Diamond axe stats.", "30% chance to call down lightning.");
-        def(BLOOD_BLADE, Material.GOLDEN_SWORD, "Bloodthirst Blade", NamedTextColor.DARK_RED,
-                "Golden sword stats.", "Heals you on every hit.");
+        def(BLOOD_BLADE, Material.DIAMOND_SWORD, "Bloodthirst Blade", NamedTextColor.DARK_RED,
+                "Diamond sword stats.", "Heals you on every hit.");
         def(FROST_BLADE, Material.DIAMOND_SWORD, "Frostbite Blade", NamedTextColor.AQUA,
                 "Diamond sword stats.", "Slows and freezes your target.");
-        def(VIPER_FANG, Material.STONE_SWORD, "Viper Fang", NamedTextColor.GREEN,
-                "Stone sword stats.", "Poisons your target.");
+        def(VIPER_FANG, Material.DIAMOND_SWORD, "Viper Fang", NamedTextColor.GREEN,
+                "Diamond sword stats.", "Poisons your target.");
         def(THUNDER_BOW, Material.BOW, "Thunder Bow", NamedTextColor.BLUE,
                 "Bow stats.", "Arrows call down lightning where they land.");
         def(BLINK_STAFF, Material.BLAZE_ROD, "Blink Staff", NamedTextColor.LIGHT_PURPLE,
