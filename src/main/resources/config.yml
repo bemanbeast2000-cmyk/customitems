@@ -14,38 +14,60 @@ piercing-sword:
 
 advanced-pickaxe:
   # Extra items dropped on top of the normal auto-smelted drop.
-  # Each line rolls on its own: chance 1.0 = always, 0.4 = 40%,
+  # Each line rolls on its own: chance 0.33 = 33% of the time, 1.0 = always,
   # then a random amount between min and max.
-  # Silk Touch disables bonuses. Delete a line to turn that bonus off.
+  # Covers every overworld ore. Silk Touch disables bonuses. Delete a line to turn that bonus off.
   bonus:
     iron_ore:
       iron:
-        chance: 1.0
+        chance: 0.33
         min: 1
         max: 2
       gold:
-        chance: 0.4
+        chance: 0.33
         min: 1
         max: 2
       diamond:
-        chance: 0.2
+        chance: 0.33
         min: 1
         max: 1
     gold_ore:
       gold:
-        chance: 1.0
+        chance: 0.33
         min: 1
         max: 2
       iron:
-        chance: 0.5
+        chance: 0.33
         min: 1
         max: 2
       diamond:
-        chance: 0.2
+        chance: 0.33
         min: 1
         max: 1
     diamond_ore:
       diamond:
-        chance: 0.3
+        chance: 0.33
+        min: 1
+        max: 1
+      iron:
+        chance: 0.33
+        min: 1
+        max: 2
+      gold:
+        chance: 0.33
+        min: 1
+        max: 2
+    # Coal, copper, lapis, redstone and emerald ore all use this one.
+    other_ore:
+      iron:
+        chance: 0.33
+        min: 1
+        max: 2
+      gold:
+        chance: 0.33
+        min: 1
+        max: 1
+      diamond:
+        chance: 0.33
         min: 1
         max: 1
