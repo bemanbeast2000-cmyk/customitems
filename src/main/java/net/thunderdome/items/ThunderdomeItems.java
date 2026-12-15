@@ -4,12 +4,14 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabExecutor;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
 import org.bukkit.enchantments.Enchantment;
@@ -52,6 +54,8 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        getConfig().options().copyDefaults(true);
+        saveConfig();
         idKey = new NamespacedKey(this, "item_id");
 
         smelt.put(Material.RAW_IRON, Material.IRON_INGOT);
@@ -256,45 +260,43 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             }
         }
 
-        // Bonus drops for iron, gold and diamond ore.
-        Material ore = event.getBlockState().getType();
-        String kind = null;
-        Material bonusItem = null;
-        switch (ore) {
-            case IRON_ORE, DEEPSLATE_IRON_ORE -> {
-                kind = "iron";
-                bonusItem = Material.IRON_INGOT;
-            }
-            case GOLD_ORE, DEEPSLATE_GOLD_ORE -> {
-                kind = "gold";
-                bonusItem = Material.GOLD_INGOT;
-            }
-            case DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE -> {
-                kind = "diamond";
-                bonusItem = Material.DIAMOND;
-            }
-            default -> {
-            }
-        }
-        if (kind == null) {
+        // Bonus drops: each ore can also randomly drop extra iron, gold and diamonds.
+        if (tool.getEnchantmentLevel(Enchantment.SILK_TOUCH) > 0) {
             return;
         }
-        int extra = rollBonus(kind);
-        if (extra <= 0) {
+        String oreKey = switch (event.getBlockState().getType()) {
+            case IRON_ORE, DEEPSLATE_IRON_ORE -> "iron_ore";
+            case GOLD_ORE, DEEPSLATE_GOLD_ORE -> "gold_ore";
+            case DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE -> "diamond_ore";
+            default -> null;
+        };
+        if (oreKey == null) {
             return;
         }
-        for (Item drop : event.getItems()) {
-            ItemStack stack = drop.getItemStack();
-            if (stack.getType() == bonusItem) {
-                stack.setAmount(Math.min(stack.getMaxStackSize(), stack.getAmount() + extra));
-                drop.setItemStack(stack);
-                break;
+        String basePath = "advanced-pickaxe.bonus." + oreKey;
+        ConfigurationSection section = getConfig().getConfigurationSection(basePath);
+        if (section == null) {
+            return;
+        }
+        Location where = event.getBlockState().getLocation().add(0.5, 0.5, 0.5);
+        for (String itemKey : section.getKeys(false)) {
+            Material bonusMaterial = switch (itemKey.toLowerCase(Locale.ROOT)) {
+                case "iron" -> Material.IRON_INGOT;
+                case "gold" -> Material.GOLD_INGOT;
+                case "diamond" -> Material.DIAMOND;
+                default -> null;
+            };
+            if (bonusMaterial == null) {
+                continue;
+            }
+            int extra = rollBonus(basePath + "." + itemKey);
+            if (extra > 0) {
+                where.getWorld().dropItemNaturally(where, new ItemStack(bonusMaterial, extra));
             }
         }
     }
 
-    private int rollBonus(String kind) {
-        String base = "advanced-pickaxe.bonus." + kind;
+    private int rollBonus(String base) {
         double chance = getConfig().getDouble(base + ".chance", 0.0);
         int min = Math.max(0, getConfig().getInt(base + ".min", 1));
         int max = Math.max(min, getConfig().getInt(base + ".max", min));
