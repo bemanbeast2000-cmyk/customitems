@@ -1,17 +1,5 @@
 # ThunderdomeItems settings. After editing, run /tditems reload
 
-resource-pack:
-  # The plugin sends the texture pack to players when they join.
-  # IMPORTANT: leave resource-pack= EMPTY in server.properties so it is not sent twice.
-  enabled: true
-  url: "https://raw.githubusercontent.com/bemanbeast2000-cmyk/thunderdomeswords/refs/heads/main/ThunderdomeSwords.zip"
-  # Optional 40-character SHA1 of the zip. Leave "" to skip the check.
-  # If you set it, it MUST match the file exactly or players will fail to load the pack.
-  sha1: ""
-  # true = players who decline or fail to download are kicked
-  required: true
-  prompt: "Thunderdome needs this pack for custom items."
-
 multi-rod:
   # How many fish one fish-catch gives (treasure and junk stay single).
   fish-per-catch: 5
