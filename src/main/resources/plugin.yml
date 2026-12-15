@@ -4,6 +4,7 @@ main: net.thunderdome.items.ThunderdomeItems
 api-version: '1.21'
 description: Piercing Sword, Advanced Pickaxe and Multi Rod for Thunderdome
 author: Thunderdome
+softdepend: [BackpackPlus]
 commands:
   tditems:
     description: Give or reload Thunderdome custom items
@@ -14,7 +15,15 @@ commands:
     usage: /customrecipes [piercing_sword|advanced_pickaxe|multi_rod]
     aliases: [crecipes, tdrecipes]
     permission: thunderdomeitems.recipes
+  wearbag:
+    description: Wear a BackpackPlus backpack on your back
+    usage: /wearbag [open|off]
+    aliases: [bagslot]
+    permission: thunderdomeitems.backpack
 permissions:
+  thunderdomeitems.backpack:
+    description: Use /backpack
+    default: true
   thunderdomeitems.recipes:
     description: Use /customrecipes
     default: true
