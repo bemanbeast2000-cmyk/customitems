@@ -24,6 +24,10 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockDropItemEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ShapedRecipe;
@@ -70,6 +74,11 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         if (cmd != null) {
             cmd.setExecutor(this);
             cmd.setTabCompleter(this);
+        }
+        PluginCommand recipesCmd = getCommand("customrecipes");
+        if (recipesCmd != null) {
+            recipesCmd.setExecutor(this);
+            recipesCmd.setTabCompleter(this);
         }
         getLogger().info("ThunderdomeItems enabled.");
     }
@@ -306,12 +315,119 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         return min + random.nextInt(max - min + 1);
     }
 
+
+    // ------------------------------------------------------------------
+    // /customrecipes : read-only recipe viewer
+    // ------------------------------------------------------------------
+
+    private static final class RecipeHolder implements InventoryHolder {
+        @Override
+        public Inventory getInventory() {
+            return null;
+        }
+    }
+
+    private ItemStack filler() {
+        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        ItemMeta meta = pane.getItemMeta();
+        meta.displayName(Component.text(" "));
+        pane.setItemMeta(meta);
+        return pane;
+    }
+
+    private void openRecipe(Player player, String id) {
+        String[] shape;
+        Map<Character, Material> map = new java.util.HashMap<>();
+        String title;
+        if (PIERCING.equals(id)) {
+            shape = new String[] {"PDP", "PDP", "S S"};
+            map.put('P', Material.PRISMARINE_SHARD);
+            map.put('D', Material.DIAMOND);
+            map.put('S', Material.STICK);
+            title = "Recipe: Piercing Sword";
+        } else if (PICKAXE.equals(id)) {
+            shape = new String[] {"IDI", "ISD", " S "};
+            map.put('I', Material.IRON_INGOT);
+            map.put('D', Material.DIAMOND);
+            map.put('S', Material.STICK);
+            title = "Recipe: Advanced Pickaxe";
+        } else {
+            return;
+        }
+        Inventory inv = Bukkit.createInventory(new RecipeHolder(), 45, Component.text(title));
+        for (int i = 0; i < 45; i++) {
+            inv.setItem(i, filler());
+        }
+        int[] gridStart = {11, 20, 29};
+        for (int row = 0; row < 3; row++) {
+            for (int col = 0; col < 3; col++) {
+                char c = shape[row].charAt(col);
+                Material m = map.get(c);
+                inv.setItem(gridStart[row] + col, m == null ? null : new ItemStack(m));
+            }
+        }
+        inv.setItem(24, createItem(id));
+        player.openInventory(inv);
+    }
+
+    private void openRecipeMenu(Player player) {
+        Inventory inv = Bukkit.createInventory(new RecipeHolder(), 27, Component.text("Custom Item Recipes"));
+        for (int i = 0; i < 27; i++) {
+            inv.setItem(i, filler());
+        }
+        inv.setItem(11, createItem(PIERCING));
+        inv.setItem(15, createItem(PICKAXE));
+        player.openInventory(inv);
+    }
+
+    @EventHandler
+    public void onRecipeClick(InventoryClickEvent event) {
+        if (!(event.getView().getTopInventory().getHolder() instanceof RecipeHolder)) {
+            return;
+        }
+        event.setCancelled(true);
+        if (!(event.getWhoClicked() instanceof Player player)) {
+            return;
+        }
+        if (event.getClickedInventory() != event.getView().getTopInventory()) {
+            return;
+        }
+        ItemStack clicked = event.getCurrentItem();
+        if (isItem(clicked, PIERCING)) {
+            Bukkit.getScheduler().runTask(this, () -> openRecipe(player, PIERCING));
+        } else if (isItem(clicked, PICKAXE)) {
+            Bukkit.getScheduler().runTask(this, () -> openRecipe(player, PICKAXE));
+        }
+    }
+
+    @EventHandler
+    public void onRecipeDrag(InventoryDragEvent event) {
+        if (event.getView().getTopInventory().getHolder() instanceof RecipeHolder) {
+            event.setCancelled(true);
+        }
+    }
+
     // ------------------------------------------------------------------
     // /tditems give <player> <item> [amount]   |   /tditems reload
     // ------------------------------------------------------------------
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (command.getName().equalsIgnoreCase("customrecipes")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                return true;
+            }
+            if (args.length >= 1) {
+                String id = args[0].toLowerCase(Locale.ROOT);
+                if (id.equals(PIERCING) || id.equals(PICKAXE)) {
+                    openRecipe(player, id);
+                    return true;
+                }
+            }
+            openRecipeMenu(player);
+            return true;
+        }
         if (args.length >= 1 && args[0].equalsIgnoreCase("reload")) {
             reloadConfig();
             sender.sendMessage(Component.text("ThunderdomeItems config reloaded.", NamedTextColor.GREEN));
@@ -355,6 +471,16 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> out = new ArrayList<>();
+        if (command.getName().equalsIgnoreCase("customrecipes")) {
+            if (args.length == 1) {
+                for (String s : List.of(PIERCING, PICKAXE)) {
+                    if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) {
+                        out.add(s);
+                    }
+                }
+            }
+            return out;
+        }
         if (args.length == 1) {
             for (String s : List.of("give", "reload")) {
                 if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) {
