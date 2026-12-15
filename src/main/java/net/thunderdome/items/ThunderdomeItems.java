@@ -26,6 +26,7 @@ import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.FishHook;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -38,12 +39,19 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
 import org.bukkit.event.entity.EntityShootBowEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
@@ -56,7 +64,10 @@ import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
+import org.joml.AxisAngle4f;
+import org.joml.Vector3f;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -70,6 +81,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 
 public final class ThunderdomeItems extends JavaPlugin implements Listener, TabExecutor {
 
@@ -131,7 +143,6 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
                 "Fishing rod stats.", "Cast it and you get pulled to the hook.");
         def(PHOENIX, Material.FEATHER, "Phoenix Feather", NamedTextColor.RED,
                 "Keep it in your inventory.", "Saves you from one deadly hit.", "Consumed when it saves you.");
-
         recipe(PIERCING, new String[] {"PDP", "PDP", "S S"},
                 Map.of('P', Material.PRISMARINE_SHARD, 'D', Material.DIAMOND, 'S', Material.STICK));
         recipe(PICKAXE, new String[] {"IDI", "ISD", " S "},
@@ -162,6 +173,8 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
 
     private NamespacedKey idKey;
     private NamespacedKey boltKey;
+    private NamespacedKey equippedKey;
+    private final Map<UUID, ItemDisplay> displays = new HashMap<>();
     private final List<NamespacedKey> recipeKeys = new ArrayList<>();
     private final Map<Material, Material> smelt = new EnumMap<>(Material.class);
     private final Map<String, Long> cooldowns = new HashMap<>();
@@ -176,6 +189,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         saveConfig();
         idKey = new NamespacedKey(this, "item_id");
         boltKey = new NamespacedKey(this, "thunder_arrow");
+        equippedKey = new NamespacedKey(this, "equipped_backpack");
 
         smelt.put(Material.RAW_IRON, Material.IRON_INGOT);
         smelt.put(Material.RAW_GOLD, Material.GOLD_INGOT);
@@ -195,11 +209,32 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             recipesCmd.setExecutor(this);
             recipesCmd.setTabCompleter(this);
         }
+        PluginCommand backpackCmd = getCommand("wearbag");
+        if (backpackCmd != null) {
+            backpackCmd.setExecutor(this);
+            backpackCmd.setTabCompleter(this);
+        }
+        Bukkit.getScheduler().runTaskTimer(this, this::tickBackpacks, 1L, 1L);
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            if (getEquipped(online) != null) {
+                placeInSlot(online);
+                spawnBackpackDisplay(online);
+            }
+        }
         getLogger().info("ThunderdomeItems enabled with " + DEFS.size() + " custom items.");
     }
 
     @Override
     public void onDisable() {
+        for (Player online : Bukkit.getOnlinePlayers()) {
+        }
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            clearSlot(online);
+        }
+        for (ItemDisplay d : displays.values()) {
+            d.remove();
+        }
+        displays.clear();
         for (NamespacedKey key : recipeKeys) {
             Bukkit.removeRecipe(key);
         }
@@ -843,6 +878,321 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     }
 
     // ------------------------------------------------------------------
+    // Back slot: wear a BackpackPlus backpack on your back
+    //   /wearbag            wear the backpack you are holding (or take it off if hands are empty)
+    //   /wearbag open       open the worn backpack
+    //   /wearbag off        take it off
+    //   Sneak + press F (swap hands) also opens the worn backpack.
+    // ------------------------------------------------------------------
+
+    private Object bpManager() {
+        try {
+            org.bukkit.plugin.Plugin bp = Bukkit.getPluginManager().getPlugin("BackpackPlus");
+            if (bp == null || !bp.isEnabled()) {
+                return null;
+            }
+            Class<?> c = Class.forName("pl.ziomalu.backpackplus.BackpackManager", true, bp.getClass().getClassLoader());
+            return c.getMethod("getInstance").invoke(null);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private boolean isBackpack(ItemStack stack) {
+        if (stack == null || stack.getType().isAir() || !stack.hasItemMeta()) {
+            return false;
+        }
+        try {
+            Object m = bpManager();
+            return m != null && (boolean) m.getClass().getMethod("isBackpackStack", ItemStack.class).invoke(m, stack);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void openWornBackpack(Player player) {
+        ItemStack worn = getEquipped(player);
+        if (worn == null) {
+            player.sendMessage(Component.text("You are not wearing a backpack.", NamedTextColor.RED));
+            return;
+        }
+        try {
+            Object m = bpManager();
+            UUID id = (UUID) m.getClass().getMethod("getBackpackUniqueId", ItemStack.class).invoke(m, worn);
+            if (id == null) {
+                player.sendMessage(Component.text("Open this backpack once in your hand first, then wear it.",
+                        NamedTextColor.RED));
+                return;
+            }
+            m.getClass().getMethod("addPlayerBackpackUsedStack", UUID.class, ItemStack.class)
+                    .invoke(m, player.getUniqueId(), worn);
+            m.getClass().getMethod("openPlayerBackpackByUniqueId", Player.class, UUID.class).invoke(m, player, id);
+        } catch (Throwable t) {
+            getLogger().warning("Could not open BackpackPlus backpack: " + t);
+            player.sendMessage(Component.text("Could not open the backpack.", NamedTextColor.RED));
+        }
+    }
+
+    private ItemStack getEquipped(Player player) {
+        byte[] data = player.getPersistentDataContainer().get(equippedKey, PersistentDataType.BYTE_ARRAY);
+        return data == null ? null : ItemStack.deserializeBytes(data);
+    }
+
+    private void setEquipped(Player player, ItemStack item) {
+        if (item == null) {
+            player.getPersistentDataContainer().remove(equippedKey);
+        } else {
+            player.getPersistentDataContainer().set(equippedKey, PersistentDataType.BYTE_ARRAY, item.serializeAsBytes());
+        }
+    }
+
+    private void giveOrDrop(Player player, ItemStack item) {
+        for (ItemStack left : player.getInventory().addItem(item).values()) {
+            player.getWorld().dropItemNaturally(player.getLocation(), left);
+        }
+    }
+
+    private void wearHeldBackpack(Player player) {
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (!isBackpack(hand)) {
+            if (getEquipped(player) != null) {
+                takeOffBackpack(player);
+            } else {
+                player.sendMessage(Component.text("Hold a backpack and type /wearbag.", NamedTextColor.RED));
+            }
+            return;
+        }
+        ItemStack worn = hand.clone();
+        worn.setAmount(1);
+        ItemStack old = getEquipped(player);
+        player.getInventory().setItemInMainHand(null);
+        setEquipped(player, worn);
+        if (old != null) {
+            giveOrDrop(player, old);
+        }
+        placeInSlot(player);
+        spawnBackpackDisplay(player);
+        player.getWorld().playSound(player.getLocation(), Sound.ITEM_ARMOR_EQUIP_LEATHER, 1.0f, 1.0f);
+        player.sendActionBar(Component.text("Backpack worn. Sneak + F or /wearbag open", NamedTextColor.GREEN));
+    }
+
+    private void takeOffBackpack(Player player) {
+        ItemStack worn = getEquipped(player);
+        if (worn == null) {
+            player.sendMessage(Component.text("You are not wearing a backpack.", NamedTextColor.RED));
+            return;
+        }
+        setEquipped(player, null);
+        clearSlot(player);
+        removeBackpackDisplay(player.getUniqueId());
+        giveOrDrop(player, worn);
+        player.sendMessage(Component.text("Backpack taken off.", NamedTextColor.GREEN));
+    }
+
+    // ---- the backpack slot: top-left square of the 2x2 crafting grid in the inventory screen ----
+
+    private static final int SLOT = 1;
+
+    private void placeInSlot(Player player) {
+        ItemStack worn = getEquipped(player);
+        Inventory top = player.getOpenInventory().getTopInventory();
+        if (worn != null && top.getType() == InventoryType.CRAFTING) {
+            top.setItem(SLOT, worn);
+        }
+    }
+
+    private void clearSlot(Player player) {
+        Inventory top = player.getOpenInventory().getTopInventory();
+        if (top.getType() == InventoryType.CRAFTING) {
+            top.setItem(SLOT, null);
+        }
+    }
+
+    private void syncFromSlot(Player player) {
+        Inventory top = player.getOpenInventory().getTopInventory();
+        if (top.getType() != InventoryType.CRAFTING) {
+            return;
+        }
+        ItemStack inSlot = top.getItem(SLOT);
+        if (isBackpack(inSlot)) {
+            setEquipped(player, inSlot.clone());
+            spawnBackpackDisplay(player);
+        } else if (getEquipped(player) != null) {
+            setEquipped(player, null);
+            removeBackpackDisplay(player.getUniqueId());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onSlotClick(InventoryClickEvent event) {
+        Inventory top = event.getView().getTopInventory();
+        if (top.getType() != InventoryType.CRAFTING || !(event.getWhoClicked() instanceof Player player)) {
+            return;
+        }
+        if (event.getClickedInventory() == top && event.getSlot() == SLOT) {
+            ItemStack current = event.getCurrentItem();
+            // Right click the worn backpack to open it.
+            if (event.getClick() == ClickType.RIGHT && isBackpack(current)
+                    && (event.getCursor() == null || event.getCursor().getType().isAir())) {
+                event.setCancelled(true);
+                Bukkit.getScheduler().runTask(this, () -> {
+                    player.closeInventory();
+                    openWornBackpack(player);
+                });
+                return;
+            }
+            ItemStack incoming = switch (event.getClick()) {
+                case NUMBER_KEY -> player.getInventory().getItem(event.getHotbarButton());
+                case SWAP_OFFHAND -> player.getInventory().getItemInOffHand();
+                case LEFT, RIGHT, DOUBLE_CLICK -> event.getCursor();
+                default -> null;
+            };
+            if (incoming != null && !incoming.getType().isAir()
+                    && (!isBackpack(incoming) || incoming.getAmount() > 1)) {
+                event.setCancelled(true);
+                player.sendActionBar(Component.text("Only a single backpack fits here.", NamedTextColor.RED));
+                return;
+            }
+        }
+        Bukkit.getScheduler().runTask(this, () -> syncFromSlot(player));
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onSlotDrag(InventoryDragEvent event) {
+        Inventory top = event.getView().getTopInventory();
+        if (top.getType() == InventoryType.CRAFTING && event.getRawSlots().contains(SLOT)) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onSlotClose(InventoryCloseEvent event) {
+        if (!(event.getPlayer() instanceof Player player)) {
+            return;
+        }
+        if (event.getInventory().getType() == InventoryType.CRAFTING) {
+            ItemStack inSlot = event.getInventory().getItem(SLOT);
+            if (isBackpack(inSlot)) {
+                setEquipped(player, inSlot.clone());
+            }
+            if (getEquipped(player) != null) {
+                // Stop vanilla from handing the backpack back to the inventory.
+                event.getInventory().setItem(SLOT, null);
+            }
+        }
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (player.isOnline()) {
+                placeInSlot(player);
+            }
+        }, 1L);
+    }
+
+    @EventHandler
+    public void onCraftPrepare(PrepareItemCraftEvent event) {
+        ItemStack[] matrix = event.getInventory().getMatrix();
+        if (matrix.length > 0 && isBackpack(matrix[0]) && event.getInventory().getSize() <= 5) {
+            event.getInventory().setResult(null);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onSwapHands(PlayerSwapHandItemsEvent event) {
+        Player player = event.getPlayer();
+        if (player.isSneaking() && getEquipped(player) != null) {
+            event.setCancelled(true);
+            openWornBackpack(player);
+        }
+    }
+
+    @EventHandler
+    public void onBackpackJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (player.isOnline() && getEquipped(player) != null) {
+                placeInSlot(player);
+                spawnBackpackDisplay(player);
+            }
+        }, 5L);
+    }
+
+    @EventHandler
+    public void onBackpackQuit(PlayerQuitEvent event) {
+        clearSlot(event.getPlayer());
+        removeBackpackDisplay(event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler
+    public void onBackpackDeath(PlayerDeathEvent event) {
+        if (event.getKeepInventory()) {
+            return;
+        }
+        Player player = event.getEntity();
+        ItemStack worn = getEquipped(player);
+        if (worn == null) {
+            return;
+        }
+        event.getDrops().add(worn);
+        setEquipped(player, null);
+        clearSlot(player);
+        removeBackpackDisplay(player.getUniqueId());
+    }
+
+    private void removeBackpackDisplay(UUID id) {
+        ItemDisplay d = displays.remove(id);
+        if (d != null) {
+            d.remove();
+        }
+    }
+
+    private void spawnBackpackDisplay(Player player) {
+        removeBackpackDisplay(player.getUniqueId());
+        ItemStack worn = getEquipped(player);
+        if (worn == null) {
+            return;
+        }
+        ItemStack icon = worn.clone();
+        icon.setAmount(1);
+        float scale = (float) getConfig().getDouble("backpack-display.scale", 0.9);
+        ItemDisplay d = player.getWorld().spawn(player.getLocation(), ItemDisplay.class, e -> {
+            e.setItemStack(icon);
+            e.setPersistent(false);
+            e.setTeleportDuration(2);
+            e.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
+            e.setTransformation(new Transformation(new Vector3f(), new AxisAngle4f(),
+                    new Vector3f(scale, scale, scale), new AxisAngle4f()));
+        });
+        displays.put(player.getUniqueId(), d);
+    }
+
+    private void tickBackpacks() {
+        if (displays.isEmpty()) {
+            return;
+        }
+        double back = getConfig().getDouble("backpack-display.back-offset", 0.32);
+        float yawOffset = (float) getConfig().getDouble("backpack-display.yaw-offset", 180.0);
+        List<UUID> gone = new ArrayList<>();
+        for (Map.Entry<UUID, ItemDisplay> entry : displays.entrySet()) {
+            Player p = Bukkit.getPlayer(entry.getKey());
+            ItemDisplay d = entry.getValue();
+            if (p == null || !p.isOnline() || !d.isValid()) {
+                gone.add(entry.getKey());
+                continue;
+            }
+            boolean hidden = p.getGameMode() == GameMode.SPECTATOR || p.isDead()
+                    || p.hasPotionEffect(PotionEffectType.INVISIBILITY) || p.isGliding() || p.isSwimming();
+            d.setViewRange(hidden ? 0f : 1f);
+            Location l = p.getLocation();
+            double yawRad = Math.toRadians(l.getYaw());
+            double y = l.getY() + (p.isSneaking() ? 0.95 : 1.1);
+            d.teleport(new Location(l.getWorld(), l.getX() + Math.sin(yawRad) * back, y,
+                    l.getZ() - Math.cos(yawRad) * back, l.getYaw() + yawOffset, 0f));
+        }
+        for (UUID id : gone) {
+            removeBackpackDisplay(id);
+        }
+    }
+
+    // ------------------------------------------------------------------
     // /customrecipes : read-only recipe viewer
     // ------------------------------------------------------------------
 
@@ -894,11 +1244,11 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     }
 
     private void openRecipeMenu(Player player) {
-        Inventory inv = Bukkit.createInventory(new RecipeHolder(), 36, Component.text("Custom Item Recipes"));
-        for (int i = 0; i < 36; i++) {
+        Inventory inv = Bukkit.createInventory(new RecipeHolder(), 45, Component.text("Custom Item Recipes"));
+        for (int i = 0; i < 45; i++) {
             inv.setItem(i, filler());
         }
-        int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25};
+        int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34};
         int n = 0;
         for (String id : DEFS.keySet()) {
             if (n >= slots.length) {
@@ -945,6 +1295,19 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (command.getName().equalsIgnoreCase("wearbag")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                return true;
+            }
+            String sub = args.length >= 1 ? args[0].toLowerCase(Locale.ROOT) : "";
+            switch (sub) {
+                case "open" -> openWornBackpack(player);
+                case "off" -> takeOffBackpack(player);
+                default -> wearHeldBackpack(player);
+            }
+            return true;
+        }
         if (command.getName().equalsIgnoreCase("customrecipes")) {
             if (!(sender instanceof Player player)) {
                 sender.sendMessage(Component.text("Players only.", NamedTextColor.RED));
@@ -1004,6 +1367,16 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> out = new ArrayList<>();
+        if (command.getName().equalsIgnoreCase("wearbag")) {
+            if (args.length == 1) {
+                for (String o : List.of("open", "off")) {
+                    if (o.startsWith(args[0].toLowerCase(Locale.ROOT))) {
+                        out.add(o);
+                    }
+                }
+            }
+            return out;
+        }
         if (command.getName().equalsIgnoreCase("customrecipes")) {
             if (args.length == 1) {
                 for (String s : DEFS.keySet()) {
