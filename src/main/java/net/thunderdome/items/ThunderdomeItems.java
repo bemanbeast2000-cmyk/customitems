@@ -1,0 +1,377 @@
+package net.thunderdome.items;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
+import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.PluginCommand;
+import org.bukkit.command.TabExecutor;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.damage.DamageType;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.Item;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockDropItemEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.ShapedRecipe;
+import org.bukkit.inventory.meta.Damageable;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.util.Vector;
+
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
+
+public final class ThunderdomeItems extends JavaPlugin implements Listener, TabExecutor {
+
+    public static final String PIERCING = "piercing_sword";
+    public static final String PICKAXE = "advanced_pickaxe";
+
+    private NamespacedKey idKey;
+    private final List<NamespacedKey> recipeKeys = new ArrayList<>();
+    private final Map<Material, Material> smelt = new EnumMap<>(Material.class);
+    private final Random random = new Random();
+    private boolean applyingPiercing = false;
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+        idKey = new NamespacedKey(this, "item_id");
+
+        smelt.put(Material.RAW_IRON, Material.IRON_INGOT);
+        smelt.put(Material.RAW_GOLD, Material.GOLD_INGOT);
+        smelt.put(Material.RAW_COPPER, Material.COPPER_INGOT);
+        smelt.put(Material.ANCIENT_DEBRIS, Material.NETHERITE_SCRAP);
+
+        registerRecipes();
+        getServer().getPluginManager().registerEvents(this, this);
+
+        PluginCommand cmd = getCommand("tditems");
+        if (cmd != null) {
+            cmd.setExecutor(this);
+            cmd.setTabCompleter(this);
+        }
+        getLogger().info("ThunderdomeItems enabled.");
+    }
+
+    @Override
+    public void onDisable() {
+        for (NamespacedKey key : recipeKeys) {
+            Bukkit.removeRecipe(key);
+        }
+        recipeKeys.clear();
+    }
+
+    // ------------------------------------------------------------------
+    // Items
+    // ------------------------------------------------------------------
+
+    private Component line(String text, NamedTextColor color) {
+        return Component.text(text, color).decoration(TextDecoration.ITALIC, false);
+    }
+
+    public ItemStack createItem(String id) {
+        ItemStack item;
+        ItemMeta meta;
+        if (PIERCING.equals(id)) {
+            item = new ItemStack(Material.IRON_SWORD);
+            meta = item.getItemMeta();
+            meta.displayName(Component.text("Piercing Sword", NamedTextColor.AQUA, TextDecoration.BOLD)
+                    .decoration(TextDecoration.ITALIC, false));
+            meta.lore(List.of(
+                    line("Iron sword stats.", NamedTextColor.GRAY),
+                    line("Ignores all armor.", NamedTextColor.AQUA)));
+        } else if (PICKAXE.equals(id)) {
+            item = new ItemStack(Material.DIAMOND_PICKAXE);
+            meta = item.getItemMeta();
+            meta.displayName(Component.text("Advanced Pickaxe", NamedTextColor.GOLD, TextDecoration.BOLD)
+                    .decoration(TextDecoration.ITALIC, false));
+            meta.lore(List.of(
+                    line("Diamond pickaxe stats.", NamedTextColor.GRAY),
+                    line("Auto-smelts ores.", NamedTextColor.GOLD),
+                    line("Bonus iron, gold and diamonds.", NamedTextColor.YELLOW)));
+        } else {
+            return null;
+        }
+        meta.setItemModel(new NamespacedKey("thunderdome", id));
+        meta.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, id);
+        item.setItemMeta(meta);
+        return item;
+    }
+
+    public boolean isItem(ItemStack stack, String id) {
+        if (stack == null || stack.getType().isAir() || !stack.hasItemMeta()) {
+            return false;
+        }
+        String value = stack.getItemMeta().getPersistentDataContainer().get(idKey, PersistentDataType.STRING);
+        return id.equals(value);
+    }
+
+    // ------------------------------------------------------------------
+    // Recipes
+    // ------------------------------------------------------------------
+
+    private void registerRecipes() {
+        NamespacedKey swordKey = new NamespacedKey(this, PIERCING);
+        Bukkit.removeRecipe(swordKey);
+        ShapedRecipe sword = new ShapedRecipe(swordKey, createItem(PIERCING));
+        sword.shape("PDP", "PDP", "S S");
+        sword.setIngredient('P', Material.PRISMARINE_SHARD);
+        sword.setIngredient('D', Material.DIAMOND);
+        sword.setIngredient('S', Material.STICK);
+        Bukkit.addRecipe(sword);
+        recipeKeys.add(swordKey);
+
+        NamespacedKey pickKey = new NamespacedKey(this, PICKAXE);
+        Bukkit.removeRecipe(pickKey);
+        ShapedRecipe pick = new ShapedRecipe(pickKey, createItem(PICKAXE));
+        pick.shape("IDI", "ISD", " S ");
+        pick.setIngredient('I', Material.IRON_INGOT);
+        pick.setIngredient('D', Material.DIAMOND);
+        pick.setIngredient('S', Material.STICK);
+        Bukkit.addRecipe(pick);
+        recipeKeys.add(pickKey);
+    }
+
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        event.getPlayer().discoverRecipes(recipeKeys);
+    }
+
+    // ------------------------------------------------------------------
+    // Piercing Sword: melee damage ignores armor
+    // ------------------------------------------------------------------
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onPiercingHit(EntityDamageByEntityEvent event) {
+        if (applyingPiercing) {
+            return;
+        }
+        if (!(event.getDamager() instanceof Player player)) {
+            return;
+        }
+        if (!(event.getEntity() instanceof LivingEntity target)) {
+            return;
+        }
+        DamageCause cause = event.getCause();
+        if (cause != DamageCause.ENTITY_ATTACK && cause != DamageCause.ENTITY_SWEEP_ATTACK) {
+            return;
+        }
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (!isItem(hand, PIERCING)) {
+            return;
+        }
+
+        double damage = event.getDamage();
+        event.setCancelled(true);
+
+        DamageSource source = DamageSource.builder(DamageType.MAGIC)
+                .withCausingEntity(player)
+                .withDirectEntity(player)
+                .build();
+
+        applyingPiercing = true;
+        try {
+            target.damage(damage, source);
+        } finally {
+            applyingPiercing = false;
+        }
+
+        int fire = hand.getEnchantmentLevel(Enchantment.FIRE_ASPECT);
+        if (fire > 0) {
+            target.setFireTicks(Math.max(target.getFireTicks(), fire * 80));
+        }
+
+        if (getConfig().getBoolean("piercing-sword.manual-knockback", true)
+                && cause == DamageCause.ENTITY_ATTACK) {
+            int kb = hand.getEnchantmentLevel(Enchantment.KNOCKBACK);
+            double strength = 0.4 + kb * 0.5;
+            Vector push = target.getLocation().toVector().subtract(player.getLocation().toVector());
+            push.setY(0);
+            if (push.lengthSquared() > 0.0001) {
+                push.normalize().multiply(strength);
+                push.setY(0.2);
+                target.setVelocity(target.getVelocity().add(push));
+            }
+        }
+
+        if (cause == DamageCause.ENTITY_ATTACK) {
+            damageMainHand(player, hand);
+        }
+    }
+
+    private void damageMainHand(Player player, ItemStack hand) {
+        ItemMeta meta = hand.getItemMeta();
+        if (!(meta instanceof Damageable damageable) || meta.isUnbreakable()) {
+            return;
+        }
+        int unbreaking = hand.getEnchantmentLevel(Enchantment.UNBREAKING);
+        if (unbreaking > 0 && random.nextInt(unbreaking + 1) != 0) {
+            return;
+        }
+        damageable.setDamage(damageable.getDamage() + 1);
+        if (damageable.getDamage() >= hand.getType().getMaxDurability()) {
+            player.getInventory().setItemInMainHand(null);
+        } else {
+            hand.setItemMeta(damageable);
+            player.getInventory().setItemInMainHand(hand);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Advanced Pickaxe: auto-smelt + bonus drops
+    // ------------------------------------------------------------------
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onOreDrops(BlockDropItemEvent event) {
+        Player player = event.getPlayer();
+        ItemStack tool = player.getInventory().getItemInMainHand();
+        if (!isItem(tool, PICKAXE)) {
+            return;
+        }
+
+        // Auto-smelt every drop that has a smelted form.
+        for (Item drop : event.getItems()) {
+            ItemStack stack = drop.getItemStack();
+            Material result = smelt.get(stack.getType());
+            if (result != null) {
+                stack.setType(result);
+                drop.setItemStack(stack);
+            }
+        }
+
+        // Bonus drops for iron, gold and diamond ore.
+        Material ore = event.getBlockState().getType();
+        String kind = null;
+        Material bonusItem = null;
+        switch (ore) {
+            case IRON_ORE, DEEPSLATE_IRON_ORE -> {
+                kind = "iron";
+                bonusItem = Material.IRON_INGOT;
+            }
+            case GOLD_ORE, DEEPSLATE_GOLD_ORE -> {
+                kind = "gold";
+                bonusItem = Material.GOLD_INGOT;
+            }
+            case DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE -> {
+                kind = "diamond";
+                bonusItem = Material.DIAMOND;
+            }
+            default -> {
+            }
+        }
+        if (kind == null) {
+            return;
+        }
+        int extra = rollBonus(kind);
+        if (extra <= 0) {
+            return;
+        }
+        for (Item drop : event.getItems()) {
+            ItemStack stack = drop.getItemStack();
+            if (stack.getType() == bonusItem) {
+                stack.setAmount(Math.min(stack.getMaxStackSize(), stack.getAmount() + extra));
+                drop.setItemStack(stack);
+                break;
+            }
+        }
+    }
+
+    private int rollBonus(String kind) {
+        String base = "advanced-pickaxe.bonus." + kind;
+        double chance = getConfig().getDouble(base + ".chance", 0.0);
+        int min = Math.max(0, getConfig().getInt(base + ".min", 1));
+        int max = Math.max(min, getConfig().getInt(base + ".max", min));
+        if (random.nextDouble() >= chance) {
+            return 0;
+        }
+        return min + random.nextInt(max - min + 1);
+    }
+
+    // ------------------------------------------------------------------
+    // /tditems give <player> <item> [amount]   |   /tditems reload
+    // ------------------------------------------------------------------
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length >= 1 && args[0].equalsIgnoreCase("reload")) {
+            reloadConfig();
+            sender.sendMessage(Component.text("ThunderdomeItems config reloaded.", NamedTextColor.GREEN));
+            return true;
+        }
+        if (args.length < 3 || !args[0].equalsIgnoreCase("give")) {
+            sender.sendMessage(Component.text("Usage: /tditems give <player> <piercing_sword|advanced_pickaxe> [amount]",
+                    NamedTextColor.RED));
+            return true;
+        }
+        Player target = Bukkit.getPlayerExact(args[1]);
+        if (target == null) {
+            sender.sendMessage(Component.text("Player not found or not online: " + args[1], NamedTextColor.RED));
+            return true;
+        }
+        String id = args[2].toLowerCase(Locale.ROOT);
+        if (!id.equals(PIERCING) && !id.equals(PICKAXE)) {
+            sender.sendMessage(Component.text("Unknown item. Use piercing_sword or advanced_pickaxe.", NamedTextColor.RED));
+            return true;
+        }
+        int amount = 1;
+        if (args.length >= 4) {
+            try {
+                amount = Math.max(1, Math.min(36, Integer.parseInt(args[3])));
+            } catch (NumberFormatException ex) {
+                sender.sendMessage(Component.text("Amount must be a number.", NamedTextColor.RED));
+                return true;
+            }
+        }
+        for (int i = 0; i < amount; i++) {
+            Map<Integer, ItemStack> leftover = target.getInventory().addItem(createItem(id));
+            for (ItemStack extra : leftover.values()) {
+                target.getWorld().dropItemNaturally(target.getLocation(), extra);
+            }
+        }
+        sender.sendMessage(Component.text("Gave " + amount + "x " + id + " to " + target.getName() + ".",
+                NamedTextColor.GREEN));
+        return true;
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        List<String> out = new ArrayList<>();
+        if (args.length == 1) {
+            for (String s : List.of("give", "reload")) {
+                if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) {
+                    out.add(s);
+                }
+            }
+        } else if (args.length == 2 && args[0].equalsIgnoreCase("give")) {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                if (p.getName().toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT))) {
+                    out.add(p.getName());
+                }
+            }
+        } else if (args.length == 3 && args[0].equalsIgnoreCase("give")) {
+            for (String s : List.of(PIERCING, PICKAXE)) {
+                if (s.startsWith(args[2].toLowerCase(Locale.ROOT))) {
+                    out.add(s);
+                }
+            }
+        }
+        return out;
+    }
+}

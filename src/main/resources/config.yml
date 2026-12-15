@@ -1,0 +1,24 @@
+# ThunderdomeItems settings. After editing, run /tditems reload
+
+piercing-sword:
+  # The sword's damage skips armor by using magic-type damage.
+  # The vanilla knockback is not applied to cancelled hits, so the plugin adds it.
+  # If you see DOUBLE knockback, change this to false.
+  manual-knockback: true
+
+advanced-pickaxe:
+  # Extra items added on top of the normal (auto-smelted) drop.
+  # chance: 1.0 = always, 0.3 = 30% of the time. min/max = how many extra.
+  bonus:
+    iron:
+      chance: 1.0
+      min: 1
+      max: 2
+    gold:
+      chance: 0.75
+      min: 1
+      max: 2
+    diamond:
+      chance: 0.3
+      min: 1
+      max: 1

@@ -1,0 +1,15 @@
+name: ThunderdomeItems
+version: ${project.version}
+main: net.thunderdome.items.ThunderdomeItems
+api-version: '1.21'
+description: Piercing Sword and Advanced Pickaxe for Thunderdome
+author: Thunderdome
+commands:
+  tditems:
+    description: Give or reload Thunderdome custom items
+    usage: /tditems <give|reload> ...
+    permission: thunderdomeitems.admin
+permissions:
+  thunderdomeitems.admin:
+    description: Use /tditems
+    default: op
