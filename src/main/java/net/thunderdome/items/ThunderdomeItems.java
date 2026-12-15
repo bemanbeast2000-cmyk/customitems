@@ -47,7 +47,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
-import java.util.UUID;
 
 public final class ThunderdomeItems extends JavaPlugin implements Listener, TabExecutor {
 
@@ -189,40 +188,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
 
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
-        Player player = event.getPlayer();
-        player.discoverRecipes(recipeKeys);
-        if (getConfig().getBoolean("resource-pack.enabled", true)) {
-            // Small delay so the client is fully joined before the pack prompt appears.
-            Bukkit.getScheduler().runTaskLater(this, () -> sendPack(player), 20L);
-        }
-    }
-
-    private static final UUID PACK_ID = UUID.nameUUIDFromBytes("thunderdome-swords-pack".getBytes());
-
-    private void sendPack(Player player) {
-        if (!player.isOnline()) {
-            return;
-        }
-        String url = getConfig().getString("resource-pack.url", "").trim();
-        if (url.isEmpty()) {
-            return;
-        }
-        byte[] hash = null;
-        String sha1 = getConfig().getString("resource-pack.sha1", "").trim();
-        if (sha1.length() == 40) {
-            try {
-                hash = new byte[20];
-                for (int i = 0; i < 20; i++) {
-                    hash[i] = (byte) Integer.parseInt(sha1.substring(i * 2, i * 2 + 2), 16);
-                }
-            } catch (NumberFormatException ex) {
-                hash = null;
-                getLogger().warning("resource-pack.sha1 is not valid hex; sending the pack without a hash.");
-            }
-        }
-        boolean force = getConfig().getBoolean("resource-pack.required", true);
-        String prompt = getConfig().getString("resource-pack.prompt", "Thunderdome needs this pack for custom items.");
-        player.addResourcePack(PACK_ID, url, hash, Component.text(prompt), force);
+        event.getPlayer().discoverRecipes(recipeKeys);
     }
 
     // ------------------------------------------------------------------
