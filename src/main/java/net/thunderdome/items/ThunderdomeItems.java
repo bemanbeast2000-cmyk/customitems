@@ -300,6 +300,34 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     // Items
     // ------------------------------------------------------------------
 
+    /** Gives every Advanced Pickaxe in this inventory Efficiency V, Unbreaking III and Mending. */
+    private void upgradePickaxes(Inventory inv) {
+        for (int i = 0; i < inv.getSize(); i++) {
+            ItemStack stack = inv.getItem(i);
+            if (!isItem(stack, PICKAXE)) {
+                continue;
+            }
+            ItemMeta meta = stack.getItemMeta();
+            boolean changed = false;
+            if (meta.getEnchantLevel(Enchantment.EFFICIENCY) < 5) {
+                meta.addEnchant(Enchantment.EFFICIENCY, 5, true);
+                changed = true;
+            }
+            if (meta.getEnchantLevel(Enchantment.UNBREAKING) < 3) {
+                meta.addEnchant(Enchantment.UNBREAKING, 3, true);
+                changed = true;
+            }
+            if (meta.getEnchantLevel(Enchantment.MENDING) < 1) {
+                meta.addEnchant(Enchantment.MENDING, 1, true);
+                changed = true;
+            }
+            if (changed) {
+                stack.setItemMeta(meta);
+                inv.setItem(i, stack);
+            }
+        }
+    }
+
     private Component line(String text, NamedTextColor color) {
         return Component.text(text, color).decoration(TextDecoration.ITALIC, false);
     }
@@ -349,6 +377,11 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             worn.setSlot(armorSlot);
             worn.setModel(new NamespacedKey("thunderdome", setModel));
             meta.setEquippable(worn);
+        }
+        if (id.equals(PICKAXE)) {
+            meta.addEnchant(Enchantment.EFFICIENCY, 5, true);
+            meta.addEnchant(Enchantment.UNBREAKING, 3, true);
+            meta.addEnchant(Enchantment.MENDING, 1, true);
         }
         if (id.equals(DRAGON_MACE)) {
             meta.addEnchant(Enchantment.WIND_BURST, 1, true);
@@ -413,6 +446,8 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         event.getPlayer().discoverRecipes(recipeKeys);
+        upgradePickaxes(event.getPlayer().getInventory());
+        upgradePickaxes(event.getPlayer().getEnderChest());
     }
 
     // ------------------------------------------------------------------
@@ -1114,6 +1149,28 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             }
         }
 
+        // Nether ores get a Fortune effect (even Ancient Debris), plus a chance at a netherite block.
+        Material mined = event.getBlockState().getType();
+        if ((mined == Material.NETHER_QUARTZ_ORE || mined == Material.NETHER_GOLD_ORE || mined == Material.ANCIENT_DEBRIS)
+                && tool.getEnchantmentLevel(Enchantment.SILK_TOUCH) == 0) {
+            int fortune = getConfig().getInt("advanced-pickaxe.nether-fortune", 3);
+            int mult = Math.max(0, random.nextInt(fortune + 2) - 1) + 1;
+            if (mult > 1) {
+                for (Item drop : event.getItems()) {
+                    ItemStack stack = drop.getItemStack();
+                    stack.setAmount(Math.min(64, stack.getAmount() * mult));
+                    drop.setItemStack(stack);
+                }
+            }
+            if (mined == Material.ANCIENT_DEBRIS
+                    && random.nextDouble() < getConfig().getDouble("advanced-pickaxe.netherite-block-chance", 0.20)) {
+                Location at = event.getBlockState().getLocation().add(0.5, 0.5, 0.5);
+                at.getWorld().dropItemNaturally(at, new ItemStack(Material.NETHERITE_BLOCK));
+                player.sendActionBar(Component.text("Lucky! A netherite block!", NamedTextColor.GOLD));
+                at.getWorld().playSound(at, Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
+            }
+        }
+
         // Bonus drops: each ore can also randomly drop extra iron, gold and diamonds.
         if (tool.getEnchantmentLevel(Enchantment.SILK_TOUCH) > 0) {
             return;
@@ -1124,7 +1181,8 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             case DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE -> "diamond_ore";
             case COAL_ORE, DEEPSLATE_COAL_ORE, COPPER_ORE, DEEPSLATE_COPPER_ORE,
                  LAPIS_ORE, DEEPSLATE_LAPIS_ORE, REDSTONE_ORE, DEEPSLATE_REDSTONE_ORE,
-                 EMERALD_ORE, DEEPSLATE_EMERALD_ORE -> "other_ore";
+                 EMERALD_ORE, DEEPSLATE_EMERALD_ORE,
+                 NETHER_GOLD_ORE, NETHER_QUARTZ_ORE, ANCIENT_DEBRIS -> "other_ore";
             default -> null;
         };
         if (oreKey == null) {
