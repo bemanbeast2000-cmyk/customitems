@@ -26,6 +26,7 @@ import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Fireball;
 import org.bukkit.entity.FishHook;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Item;
@@ -39,6 +40,7 @@ import org.bukkit.event.block.BlockDropItemEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
+import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
@@ -57,9 +59,11 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ShapedRecipe;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.components.EquippableComponent;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
+import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
@@ -96,6 +100,9 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     public static final String GRAPPLE = "grapple_hook";
     public static final String PHOENIX = "phoenix_feather";
     public static final String WABBAJACK = "wabbajack_bow";
+    private static final String STORM = "stormlord_";
+    private static final String TITAN = "titan_aegis_";
+    private static final String SERAPH = "seraph_";
 
     private record ItemDef(Material base, String name, NamedTextColor color, List<String> lore) {
     }
@@ -112,6 +119,30 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
 
     private static void recipe(String id, String[] shape, Map<Character, Material> ingredients) {
         RECIPES.put(id, new RecipeDef(shape, ingredients));
+    }
+
+    private static final String[] PARTS = {"helmet", "chestplate", "leggings", "boots"};
+    private static final String[] PART_NAMES = {"Helmet", "Chestplate", "Leggings", "Boots"};
+    private static final Material[] PART_MATS = {Material.NETHERITE_HELMET, Material.NETHERITE_CHESTPLATE,
+            Material.NETHERITE_LEGGINGS, Material.NETHERITE_BOOTS};
+
+    private static void defSet(String prefix, String setName, NamedTextColor color, String... bonuses) {
+        List<String> lore = new ArrayList<>();
+        lore.add("Netherite armor stats.");
+        lore.add("Protection IV, Unbreaking III, Mending.");
+        lore.add(setName + " set bonus:");
+        lore.addAll(List.of(bonuses));
+        for (int i = 0; i < PARTS.length; i++) {
+            DEFS.put(prefix + PARTS[i], new ItemDef(PART_MATS[i], setName + " " + PART_NAMES[i], color, lore));
+        }
+    }
+
+    private static void recipeSet(String prefix, Material theme) {
+        String[][] shapes = {{"XYX", "X X"}, {"X X", "XYX", "XXX"}, {"XXX", "XYX", "X X"}, {"X X", "XYX"}};
+        for (int i = 0; i < PARTS.length; i++) {
+            RECIPES.put(prefix + PARTS[i], new RecipeDef(shapes[i],
+                    Map.of('X', Material.NETHERITE_INGOT, 'Y', theme)));
+        }
     }
 
     static {
@@ -143,6 +174,13 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
                 "Keep it in your inventory.", "Saves you from one deadly hit.", "Consumed when it saves you.");
         def(WABBAJACK, Material.BOW, "Wabbajack Bow", NamedTextColor.DARK_PURPLE,
                 "Infinity and Power V.", "Fires 75% faster.", "Every arrow inflicts a random curse.");
+        defSet(STORM, "Stormlord", NamedTextColor.LIGHT_PURPLE,
+                "2 pieces: Speed I", "4 pieces: Speed II, Haste II, Jump Boost",
+                "4 pieces: 25% chance to strike attackers with lightning");
+        defSet(TITAN, "Titan's Aegis", NamedTextColor.AQUA,
+                "2 pieces: Resistance I", "4 pieces: Resistance II, +4 hearts, Fire Resistance");
+        defSet(SERAPH, "Seraph", NamedTextColor.WHITE,
+                "2 pieces: Regeneration I", "4 pieces: Regeneration II, Slow Falling, Night Vision");
         recipe(PIERCING, new String[] {"PDP", "PDP", "S S"},
                 Map.of('P', Material.PRISMARINE_SHARD, 'D', Material.DIAMOND, 'S', Material.STICK));
         recipe(PICKAXE, new String[] {"IDI", "ISD", " S "},
@@ -172,11 +210,17 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         recipe(WABBAJACK, new String[] {" DT", "BXT", " DT"},
                 Map.of('D', Material.DIAMOND, 'T', Material.STRING, 'B', Material.BOW,
                         'X', Material.DRAGON_BREATH));
+        recipeSet(STORM, Material.LIGHTNING_ROD);
+        recipeSet(TITAN, Material.TOTEM_OF_UNDYING);
+        recipeSet(SERAPH, Material.NETHER_STAR);
     }
 
     private NamespacedKey idKey;
     private NamespacedKey boltKey;
     private NamespacedKey equippedKey;
+    private final Set<UUID> nightVisionUsers = new HashSet<>();
+    private final Set<UUID> healthBoostUsers = new HashSet<>();
+    private final Map<UUID, String> fullSet = new HashMap<>();
     private final Map<UUID, ItemDisplay> displays = new HashMap<>();
     private final List<NamespacedKey> recipeKeys = new ArrayList<>();
     private final Map<Material, Material> smelt = new EnumMap<>(Material.class);
@@ -218,6 +262,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             backpackCmd.setTabCompleter(this);
         }
         Bukkit.getScheduler().runTaskTimer(this, this::tickBackpacks, 1L, 1L);
+        Bukkit.getScheduler().runTaskTimer(this, this::tickPassives, 20L, 20L);
         for (Player online : Bukkit.getOnlinePlayers()) {
             if (getEquipped(online) != null) {
                 spawnBackpackDisplay(online);
@@ -263,6 +308,20 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         }
         meta.lore(lore);
         meta.setItemModel(new NamespacedKey("thunderdome", id));
+        if (id.startsWith(STORM) || id.startsWith(TITAN) || id.startsWith(SERAPH)) {
+            meta.addEnchant(Enchantment.PROTECTION, 4, true);
+            meta.addEnchant(Enchantment.UNBREAKING, 3, true);
+            meta.addEnchant(Enchantment.MENDING, 1, true);
+            // Custom worn look from the resource pack (assets/thunderdome/equipment/<set>.json)
+            String setModel = id.startsWith(STORM) ? "stormlord" : id.startsWith(TITAN) ? "titan_aegis" : "seraph";
+            EquipmentSlot armorSlot = id.endsWith("helmet") ? EquipmentSlot.HEAD
+                    : id.endsWith("chestplate") ? EquipmentSlot.CHEST
+                    : id.endsWith("leggings") ? EquipmentSlot.LEGS : EquipmentSlot.FEET;
+            EquippableComponent worn = meta.getEquippable();
+            worn.setSlot(armorSlot);
+            worn.setModel(new NamespacedKey("thunderdome", setModel));
+            meta.setEquippable(worn);
+        }
         if (id.equals(WABBAJACK)) {
             meta.addEnchant(Enchantment.INFINITY, 1, true);
             meta.addEnchant(Enchantment.POWER, 5, true);
@@ -594,6 +653,105 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             return;
         }
         event.getProjectile().getPersistentDataContainer().set(boltKey, PersistentDataType.BYTE, (byte) 1);
+    }
+
+    // ------------------------------------------------------------------
+    // God armor sets: Stormlord, Titan's Aegis, Seraph
+    //   2 pieces = small bonus, 4 pieces = full set bonus
+    // ------------------------------------------------------------------
+
+    private int countSet(Player p, String prefix) {
+        int n = 0;
+        for (ItemStack piece : p.getInventory().getArmorContents()) {
+            String id = itemId(piece);
+            if (id != null && id.startsWith(prefix)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private void buff(Player p, PotionEffectType type, int amp, int ticks) {
+        p.addPotionEffect(new PotionEffect(type, ticks, amp, true, false, false));
+    }
+
+    private void tickPassives() {
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            UUID id = p.getUniqueId();
+            int storm = countSet(p, STORM);
+            int titan = countSet(p, TITAN);
+            int seraph = countSet(p, SERAPH);
+
+            if (storm >= 2) {
+                buff(p, PotionEffectType.SPEED, storm == 4 ? 1 : 0, 60);
+            }
+            if (storm == 4) {
+                buff(p, PotionEffectType.HASTE, 1, 60);
+                buff(p, PotionEffectType.JUMP_BOOST, 0, 60);
+            }
+            if (titan >= 2) {
+                buff(p, PotionEffectType.RESISTANCE, titan == 4 ? 1 : 0, 60);
+            }
+            if (titan == 4) {
+                buff(p, PotionEffectType.FIRE_RESISTANCE, 0, 60);
+                buff(p, PotionEffectType.HEALTH_BOOST, getConfig().getInt("titan-set.health-boost-level", 1), 60);
+                healthBoostUsers.add(id);
+            } else if (healthBoostUsers.remove(id)) {
+                p.removePotionEffect(PotionEffectType.HEALTH_BOOST);
+            }
+            if (seraph >= 2) {
+                buff(p, PotionEffectType.REGENERATION, seraph == 4 ? 1 : 0, 60);
+            }
+            if (seraph == 4) {
+                buff(p, PotionEffectType.SLOW_FALLING, 0, 60);
+                buff(p, PotionEffectType.NIGHT_VISION, 0, 260);
+                nightVisionUsers.add(id);
+            } else if (nightVisionUsers.remove(id)) {
+                p.removePotionEffect(PotionEffectType.NIGHT_VISION);
+            }
+
+            String full = storm == 4 ? "Stormlord" : titan == 4 ? "Titan's Aegis" : seraph == 4 ? "Seraph" : null;
+            String before = fullSet.get(id);
+            if (full != null && !full.equals(before)) {
+                fullSet.put(id, full);
+                p.sendActionBar(Component.text(full + " set bonus active!", NamedTextColor.GOLD));
+                p.getWorld().playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.2f);
+            } else if (full == null && before != null) {
+                fullSet.remove(id);
+            }
+        }
+    }
+
+    /** Stormlord full set: 25% chance to strike a melee attacker with lightning. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onStormlordHit(EntityDamageByEntityEvent event) {
+        if (inAbility || applyingPiercing || event.getCause() != DamageCause.ENTITY_ATTACK) {
+            return;
+        }
+        if (!(event.getEntity() instanceof Player victim) || countSet(victim, STORM) < 4) {
+            return;
+        }
+        if (!(event.getDamager() instanceof LivingEntity attacker) || attacker == victim) {
+            return;
+        }
+        if (random.nextDouble() >= getConfig().getDouble("stormlord-set.chance", 0.25)) {
+            return;
+        }
+        String key = victim.getUniqueId() + "storm";
+        long now = System.currentTimeMillis();
+        Long until = cooldowns.get(key);
+        if (until != null && until > now) {
+            return;
+        }
+        cooldowns.put(key, now + 3000L);
+        attacker.getWorld().strikeLightningEffect(attacker.getLocation());
+        attacker.setNoDamageTicks(0);
+        inAbility = true;
+        try {
+            attacker.damage(getConfig().getDouble("stormlord-set.damage", 6.0), victim);
+        } finally {
+            inAbility = false;
+        }
     }
 
     private static final List<String> CURSES = List.of("slowness", "weakness", "poison", "wither", "blindness",
@@ -1182,11 +1340,12 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     }
 
     private void openRecipeMenu(Player player) {
-        Inventory inv = Bukkit.createInventory(new RecipeHolder(), 45, Component.text("Custom Item Recipes"));
-        for (int i = 0; i < 45; i++) {
+        Inventory inv = Bukkit.createInventory(new RecipeHolder(), 54, Component.text("Custom Item Recipes"));
+        for (int i = 0; i < 54; i++) {
             inv.setItem(i, filler());
         }
-        int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34};
+        int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34,
+                37, 38, 39, 40, 41, 42, 43};
         int n = 0;
         for (String id : DEFS.keySet()) {
             if (n >= slots.length) {
