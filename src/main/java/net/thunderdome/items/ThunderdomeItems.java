@@ -100,9 +100,11 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     public static final String GRAPPLE = "grapple_hook";
     public static final String PHOENIX = "phoenix_feather";
     public static final String WABBAJACK = "wabbajack_bow";
+    public static final String DRAGON_MACE = "dragon_mace";
     private static final String STORM = "stormlord_";
     private static final String TITAN = "titan_aegis_";
     private static final String SERAPH = "seraph_";
+    private static final String DRAGON = "dragonheart_";
 
     private record ItemDef(Material base, String name, NamedTextColor color, List<String> lore) {
     }
@@ -129,7 +131,8 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     private static void defSet(String prefix, String setName, NamedTextColor color, String... bonuses) {
         List<String> lore = new ArrayList<>();
         lore.add("Netherite armor stats.");
-        lore.add("Protection IV, Unbreaking III, Mending.");
+        lore.add(prefix.equals(DRAGON) ? "Protection VII. Unbreakable. All other enchants maxed."
+                : "Protection IV, Unbreaking III, Mending. All other enchants maxed.");
         lore.add(setName + " set bonus:");
         lore.addAll(List.of(bonuses));
         for (int i = 0; i < PARTS.length; i++) {
@@ -179,6 +182,12 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
                 "4 pieces: 25% chance to strike attackers with lightning");
         defSet(TITAN, "Titan's Aegis", NamedTextColor.AQUA,
                 "2 pieces: Resistance I", "4 pieces: Resistance II, +4 hearts, Fire Resistance");
+        def(DRAGON_MACE, Material.MACE, "Dragon Mace", NamedTextColor.DARK_RED,
+                "Wind Burst I, Density V, Mending. Unbreakable.", "Right click to dash into the air (10s cooldown).",
+                "No fall damage while held.");
+        defSet(DRAGON, "Dragonheart", NamedTextColor.DARK_RED,
+                "2 pieces: Strength I", "4 pieces: Strength II, Resistance I, Fire Resistance",
+                "4 pieces: attackers are set on fire");
         defSet(SERAPH, "Seraph", NamedTextColor.WHITE,
                 "2 pieces: Regeneration I", "4 pieces: Regeneration II, Slow Falling, Night Vision");
         recipe(PIERCING, new String[] {"PDP", "PDP", "S S"},
@@ -213,6 +222,8 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         recipeSet(STORM, Material.LIGHTNING_ROD);
         recipeSet(TITAN, Material.TOTEM_OF_UNDYING);
         recipeSet(SERAPH, Material.NETHER_STAR);
+        recipeSet(DRAGON, Material.DRAGON_BREATH);
+        recipe(DRAGON_MACE, new String[] {"E"}, Map.of('E', Material.DRAGON_EGG));
     }
 
     private NamespacedKey idKey;
@@ -308,12 +319,29 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         }
         meta.lore(lore);
         meta.setItemModel(new NamespacedKey("thunderdome", id));
-        if (id.startsWith(STORM) || id.startsWith(TITAN) || id.startsWith(SERAPH)) {
-            meta.addEnchant(Enchantment.PROTECTION, 4, true);
-            meta.addEnchant(Enchantment.UNBREAKING, 3, true);
-            meta.addEnchant(Enchantment.MENDING, 1, true);
+        if (id.startsWith(STORM) || id.startsWith(TITAN) || id.startsWith(SERAPH) || id.startsWith(DRAGON)) {
+            if (id.startsWith(DRAGON)) {
+                meta.addEnchant(Enchantment.PROTECTION, 7, true);
+                meta.setUnbreakable(true);
+            } else {
+                meta.addEnchant(Enchantment.PROTECTION, 4, true);
+                meta.addEnchant(Enchantment.UNBREAKING, 3, true);
+                meta.addEnchant(Enchantment.MENDING, 1, true);
+            }
+            // Every other armor enchant at max level for this slot
+            if (id.endsWith("helmet")) {
+                meta.addEnchant(Enchantment.RESPIRATION, 3, true);
+                meta.addEnchant(Enchantment.AQUA_AFFINITY, 1, true);
+            } else if (id.endsWith("leggings")) {
+                meta.addEnchant(Enchantment.SWIFT_SNEAK, 3, true);
+            } else if (id.endsWith("boots")) {
+                meta.addEnchant(Enchantment.FEATHER_FALLING, 4, true);
+                meta.addEnchant(Enchantment.DEPTH_STRIDER, 3, true);
+                meta.addEnchant(Enchantment.SOUL_SPEED, 3, true);
+            }
             // Custom worn look from the resource pack (assets/thunderdome/equipment/<set>.json)
-            String setModel = id.startsWith(STORM) ? "stormlord" : id.startsWith(TITAN) ? "titan_aegis" : "seraph";
+            String setModel = id.startsWith(STORM) ? "stormlord" : id.startsWith(TITAN) ? "titan_aegis"
+                    : id.startsWith(DRAGON) ? "dragonheart" : "seraph";
             EquipmentSlot armorSlot = id.endsWith("helmet") ? EquipmentSlot.HEAD
                     : id.endsWith("chestplate") ? EquipmentSlot.CHEST
                     : id.endsWith("leggings") ? EquipmentSlot.LEGS : EquipmentSlot.FEET;
@@ -321,6 +349,12 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             worn.setSlot(armorSlot);
             worn.setModel(new NamespacedKey("thunderdome", setModel));
             meta.setEquippable(worn);
+        }
+        if (id.equals(DRAGON_MACE)) {
+            meta.addEnchant(Enchantment.WIND_BURST, 1, true);
+            meta.addEnchant(Enchantment.DENSITY, 5, true);
+            meta.addEnchant(Enchantment.MENDING, 1, true);
+            meta.setUnbreakable(true);
         }
         if (id.equals(WABBAJACK)) {
             meta.addEnchant(Enchantment.INFINITY, 1, true);
@@ -577,6 +611,11 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         } else if (id.equals(QUAKE_HAMMER)) {
             event.setCancelled(true);
             quake(player);
+        } else if (id.equals(DRAGON_MACE)) {
+            Block clicked = event.getClickedBlock();
+            if (clicked == null || !clicked.getType().isInteractable()) {
+                dragonDash(player);
+            }
         }
     }
 
@@ -681,6 +720,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             int storm = countSet(p, STORM);
             int titan = countSet(p, TITAN);
             int seraph = countSet(p, SERAPH);
+            int dragon = countSet(p, DRAGON);
 
             if (storm >= 2) {
                 buff(p, PotionEffectType.SPEED, storm == 4 ? 1 : 0, 60);
@@ -699,6 +739,13 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             } else if (healthBoostUsers.remove(id)) {
                 p.removePotionEffect(PotionEffectType.HEALTH_BOOST);
             }
+            if (dragon >= 2) {
+                buff(p, PotionEffectType.STRENGTH, dragon == 4 ? 1 : 0, 60);
+            }
+            if (dragon == 4) {
+                buff(p, PotionEffectType.RESISTANCE, 0, 60);
+                buff(p, PotionEffectType.FIRE_RESISTANCE, 0, 60);
+            }
             if (seraph >= 2) {
                 buff(p, PotionEffectType.REGENERATION, seraph == 4 ? 1 : 0, 60);
             }
@@ -710,7 +757,8 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
                 p.removePotionEffect(PotionEffectType.NIGHT_VISION);
             }
 
-            String full = storm == 4 ? "Stormlord" : titan == 4 ? "Titan's Aegis" : seraph == 4 ? "Seraph" : null;
+            String full = storm == 4 ? "Stormlord" : titan == 4 ? "Titan's Aegis" : dragon == 4 ? "Dragonheart"
+                    : seraph == 4 ? "Seraph" : null;
             String before = fullSet.get(id);
             if (full != null && !full.equals(before)) {
                 fullSet.put(id, full);
@@ -719,6 +767,39 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             } else if (full == null && before != null) {
                 fullSet.remove(id);
             }
+        }
+    }
+
+    private void dragonDash(Player player) {
+        if (onCooldown(player, DRAGON_MACE, getConfig().getLong("dragon-mace.cooldown-ms", 10000L))) {
+            return;
+        }
+        double power = getConfig().getDouble("dragon-mace.dash-power", 1.0);
+        Vector dir = player.getEyeLocation().getDirection();
+        Vector boost = new Vector(dir.getX() * power, 1.0 * power + Math.max(0.0, dir.getY()) * 0.6, dir.getZ() * power);
+        player.setVelocity(boost);
+        World world = player.getWorld();
+        world.spawnParticle(Particle.CLOUD, player.getLocation(), 25, 0.3, 0.1, 0.3, 0.1);
+        world.playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1.0f, 1.0f);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onMaceFall(EntityDamageEvent event) {
+        if (event.getCause() == DamageCause.FALL && event.getEntity() instanceof Player player
+                && heldWithId(player, DRAGON_MACE) != null) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** Dragonheart full set: melee attackers are set on fire. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onDragonheartHit(EntityDamageByEntityEvent event) {
+        if (event.getCause() != DamageCause.ENTITY_ATTACK || !(event.getEntity() instanceof Player victim)
+                || countSet(victim, DRAGON) < 4) {
+            return;
+        }
+        if (event.getDamager() instanceof LivingEntity attacker && attacker != victim) {
+            attacker.setFireTicks(Math.max(attacker.getFireTicks(), 100));
         }
     }
 
@@ -1329,7 +1410,7 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         int[] gridStart = {11, 20, 29};
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 3; col++) {
-                char c = rd.shape()[row].charAt(col);
+                char c = row < rd.shape().length && col < rd.shape()[row].length() ? rd.shape()[row].charAt(col) : ' ';
                 Material m = rd.ingredients().get(c);
                 inv.setItem(gridStart[row] + col, m == null ? null : new ItemStack(m));
             }
