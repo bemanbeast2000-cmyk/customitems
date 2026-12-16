@@ -1374,6 +1374,16 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     // ------------------------------------------------------------------
 
     private static final class RecipeHolder implements InventoryHolder {
+        private final int page;
+
+        RecipeHolder() {
+            this(0);
+        }
+
+        RecipeHolder(int page) {
+            this.page = page;
+        }
+
         @Override
         public Inventory getInventory() {
             return null;
@@ -1421,18 +1431,38 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     }
 
     private void openRecipeMenu(Player player) {
-        Inventory inv = Bukkit.createInventory(new RecipeHolder(), 54, Component.text("Custom Item Recipes"));
-        for (int i = 0; i < 54; i++) {
+        openRecipeMenu(player, 0);
+    }
+
+    private void openRecipeMenu(Player player, int page) {
+        List<String> ids = new ArrayList<>(DEFS.keySet());
+        int perPage = 45;
+        int pages = Math.max(1, (ids.size() + perPage - 1) / perPage);
+        page = Math.max(0, Math.min(page, pages - 1));
+        Inventory inv = Bukkit.createInventory(new RecipeHolder(page), 54,
+                Component.text("Custom Item Recipes (" + (page + 1) + "/" + pages + ")"));
+        for (int i = 45; i < 54; i++) {
             inv.setItem(i, filler());
         }
-        int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34,
-                37, 38, 39, 40, 41, 42, 43};
-        int n = 0;
-        for (String id : DEFS.keySet()) {
-            if (n >= slots.length) {
-                break;
+        for (int i = 0; i < perPage; i++) {
+            int idx = page * perPage + i;
+            if (idx < ids.size()) {
+                inv.setItem(i, createItem(ids.get(idx)));
             }
-            inv.setItem(slots[n++], createItem(id));
+        }
+        if (page > 0) {
+            ItemStack prev = new ItemStack(Material.SPECTRAL_ARROW);
+            ItemMeta pm = prev.getItemMeta();
+            pm.displayName(Component.text("Previous page", NamedTextColor.YELLOW).decoration(TextDecoration.ITALIC, false));
+            prev.setItemMeta(pm);
+            inv.setItem(45, prev);
+        }
+        if (page < pages - 1) {
+            ItemStack next = new ItemStack(Material.SPECTRAL_ARROW);
+            ItemMeta nm = next.getItemMeta();
+            nm.displayName(Component.text("Next page", NamedTextColor.YELLOW).decoration(TextDecoration.ITALIC, false));
+            next.setItemMeta(nm);
+            inv.setItem(53, next);
         }
         player.openInventory(inv);
     }
@@ -1450,6 +1480,12 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             return;
         }
         ItemStack clicked = event.getCurrentItem();
+        if (clicked != null && clicked.getType() == Material.SPECTRAL_ARROW
+                && event.getView().getTopInventory().getHolder() instanceof RecipeHolder holder) {
+            int target = event.getSlot() == 45 ? holder.page - 1 : holder.page + 1;
+            Bukkit.getScheduler().runTask(this, () -> openRecipeMenu(player, target));
+            return;
+        }
         if (clicked != null && clicked.getType() == Material.ARROW) {
             Bukkit.getScheduler().runTask(this, () -> openRecipeMenu(player));
             return;
