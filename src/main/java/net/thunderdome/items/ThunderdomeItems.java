@@ -41,10 +41,6 @@ import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
-import org.bukkit.event.inventory.ClickType;
-import org.bukkit.event.inventory.InventoryCloseEvent;
-import org.bukkit.event.inventory.InventoryType;
-import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
@@ -223,7 +219,6 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         }
         Bukkit.getScheduler().runTaskTimer(this, this::tickBackpacks, 1L, 1L);
         for (Player online : Bukkit.getOnlinePlayers()) {
-            placeInSlot(online);
             if (getEquipped(online) != null) {
                 spawnBackpackDisplay(online);
             }
@@ -234,9 +229,6 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
     @Override
     public void onDisable() {
         for (Player online : Bukkit.getOnlinePlayers()) {
-        }
-        for (Player online : Bukkit.getOnlinePlayers()) {
-            clearSlot(online);
         }
         for (ItemDisplay d : displays.values()) {
             d.remove();
@@ -1025,7 +1017,6 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         if (old != null) {
             giveOrDrop(player, old);
         }
-        placeInSlot(player);
         spawnBackpackDisplay(player);
         player.getWorld().playSound(player.getLocation(), Sound.ITEM_ARMOR_EQUIP_LEATHER, 1.0f, 1.0f);
         player.sendActionBar(Component.text("Backpack worn. Sneak + F or /wearbag open", NamedTextColor.GREEN));
@@ -1038,175 +1029,9 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             return;
         }
         setEquipped(player, null);
-        clearSlot(player);
         removeBackpackDisplay(player.getUniqueId());
         giveOrDrop(player, worn);
         player.sendMessage(Component.text("Backpack taken off.", NamedTextColor.GREEN));
-    }
-
-    // ---- the backpack slot: top-left square of the 2x2 crafting grid in the inventory screen ----
-
-    private static final int SLOT = 1;
-
-    private boolean lockOthers() {
-        return getConfig().getBoolean("backpack-slot.lock-others", true);
-    }
-
-    private ItemStack lockPane() {
-        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-        ItemMeta meta = pane.getItemMeta();
-        meta.displayName(Component.text("Locked", NamedTextColor.DARK_GRAY).decoration(TextDecoration.ITALIC, false));
-        meta.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, "slot_lock");
-        pane.setItemMeta(meta);
-        return pane;
-    }
-
-    private boolean isLock(ItemStack stack) {
-        return "slot_lock".equals(itemId(stack));
-    }
-
-    private void placeInSlot(Player player) {
-        ItemStack worn = getEquipped(player);
-        Inventory top = player.getOpenInventory().getTopInventory();
-        if (top.getType() != InventoryType.CRAFTING) {
-            return;
-        }
-        if (worn != null) {
-            top.setItem(SLOT, worn);
-        }
-        if (lockOthers()) {
-            for (int i = 2; i <= 4; i++) {
-                top.setItem(i, lockPane());
-            }
-        }
-    }
-
-    private void clearSlot(Player player) {
-        Inventory top = player.getOpenInventory().getTopInventory();
-        if (top.getType() == InventoryType.CRAFTING) {
-            top.setItem(SLOT, null);
-            for (int i = 2; i <= 4; i++) {
-                if (isLock(top.getItem(i))) {
-                    top.setItem(i, null);
-                }
-            }
-        }
-    }
-
-    private void sweepLocks(Player player) {
-        for (int i = 0; i < player.getInventory().getSize(); i++) {
-            if (isLock(player.getInventory().getItem(i))) {
-                player.getInventory().setItem(i, null);
-            }
-        }
-        if (isLock(player.getItemOnCursor())) {
-            player.setItemOnCursor(null);
-        }
-    }
-
-    private void syncFromSlot(Player player) {
-        Inventory top = player.getOpenInventory().getTopInventory();
-        if (top.getType() != InventoryType.CRAFTING) {
-            return;
-        }
-        ItemStack inSlot = top.getItem(SLOT);
-        if (isBackpack(inSlot)) {
-            setEquipped(player, inSlot.clone());
-            spawnBackpackDisplay(player);
-        } else if (getEquipped(player) != null) {
-            setEquipped(player, null);
-            removeBackpackDisplay(player.getUniqueId());
-        }
-    }
-
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-    public void onSlotClick(InventoryClickEvent event) {
-        Inventory top = event.getView().getTopInventory();
-        if (top.getType() != InventoryType.CRAFTING || !(event.getWhoClicked() instanceof Player player)) {
-            return;
-        }
-        if (isLock(event.getCurrentItem()) || (event.getClickedInventory() == top
-                && event.getSlot() >= 2 && event.getSlot() <= 4 && lockOthers())) {
-            event.setCancelled(true);
-            Bukkit.getScheduler().runTask(this, () -> sweepLocks(player));
-            return;
-        }
-        if (event.getClickedInventory() == top && event.getSlot() == SLOT) {
-            ItemStack current = event.getCurrentItem();
-            // Right click the worn backpack to open it.
-            if (event.getClick() == ClickType.RIGHT && isBackpack(current)
-                    && (event.getCursor() == null || event.getCursor().getType().isAir())) {
-                event.setCancelled(true);
-                Bukkit.getScheduler().runTask(this, () -> {
-                    player.closeInventory();
-                    openWornBackpack(player);
-                });
-                return;
-            }
-            ItemStack incoming = switch (event.getClick()) {
-                case NUMBER_KEY -> player.getInventory().getItem(event.getHotbarButton());
-                case SWAP_OFFHAND -> player.getInventory().getItemInOffHand();
-                case LEFT, RIGHT, DOUBLE_CLICK -> event.getCursor();
-                default -> null;
-            };
-            if (incoming != null && !incoming.getType().isAir()
-                    && (!isBackpack(incoming) || incoming.getAmount() > 1)) {
-                event.setCancelled(true);
-                player.sendActionBar(Component.text("Only a single backpack fits here.", NamedTextColor.RED));
-                return;
-            }
-        }
-        Bukkit.getScheduler().runTask(this, () -> {
-            syncFromSlot(player);
-            sweepLocks(player);
-        });
-    }
-
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-    public void onSlotDrag(InventoryDragEvent event) {
-        Inventory top = event.getView().getTopInventory();
-        if (top.getType() == InventoryType.CRAFTING && (event.getRawSlots().contains(SLOT)
-                || event.getRawSlots().contains(2) || event.getRawSlots().contains(3)
-                || event.getRawSlots().contains(4))) {
-            event.setCancelled(true);
-        }
-    }
-
-    @EventHandler
-    public void onSlotClose(InventoryCloseEvent event) {
-        if (!(event.getPlayer() instanceof Player player)) {
-            return;
-        }
-        if (event.getInventory().getType() == InventoryType.CRAFTING) {
-            ItemStack inSlot = event.getInventory().getItem(SLOT);
-            if (isBackpack(inSlot)) {
-                setEquipped(player, inSlot.clone());
-            }
-            if (getEquipped(player) != null) {
-                // Stop vanilla from handing the backpack back to the inventory.
-                event.getInventory().setItem(SLOT, null);
-            }
-            for (int i = 2; i <= 4; i++) {
-                if (isLock(event.getInventory().getItem(i))) {
-                    event.getInventory().setItem(i, null);
-                }
-            }
-            sweepLocks(player);
-        }
-        Bukkit.getScheduler().runTaskLater(this, () -> {
-            if (player.isOnline()) {
-                placeInSlot(player);
-            }
-        }, 1L);
-    }
-
-    @EventHandler
-    public void onCraftPrepare(PrepareItemCraftEvent event) {
-        ItemStack[] matrix = event.getInventory().getMatrix();
-        if (event.getInventory().getSize() <= 5 && matrix.length >= 4
-                && (isBackpack(matrix[0]) || isLock(matrix[1]) || isLock(matrix[2]) || isLock(matrix[3]))) {
-            event.getInventory().setResult(null);
-        }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -1223,7 +1048,6 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         Player player = event.getPlayer();
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (player.isOnline()) {
-                placeInSlot(player);
                 if (getEquipped(player) != null) {
                     spawnBackpackDisplay(player);
                 }
@@ -1233,7 +1057,6 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
 
     @EventHandler
     public void onBackpackQuit(PlayerQuitEvent event) {
-        clearSlot(event.getPlayer());
         removeBackpackDisplay(event.getPlayer().getUniqueId());
     }
 
@@ -1249,7 +1072,6 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
         }
         event.getDrops().add(worn);
         setEquipped(player, null);
-        clearSlot(player);
         removeBackpackDisplay(player.getUniqueId());
     }
 
