@@ -801,7 +801,6 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             if (full != null && !full.equals(before)) {
                 fullSet.put(id, full);
                 p.sendActionBar(Component.text(full + " set bonus active!", NamedTextColor.GOLD));
-                p.getWorld().playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.2f);
             } else if (full == null && before != null) {
                 fullSet.remove(id);
             }
