@@ -376,6 +376,9 @@ public final class ThunderdomeItems extends JavaPlugin implements Listener, TabE
             EquippableComponent worn = meta.getEquippable();
             worn.setSlot(armorSlot);
             worn.setModel(new NamespacedKey("thunderdome", setModel));
+            // No equip sound (silent when putting on / taking off)
+            org.bukkit.Sound silent = org.bukkit.Registry.SOUNDS.get(NamespacedKey.minecraft("intentionally_empty"));
+            if (silent != null) worn.setEquipSound(silent);
             meta.setEquippable(worn);
         }
         if (id.equals(PICKAXE)) {
